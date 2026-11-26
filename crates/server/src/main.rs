@@ -7,6 +7,7 @@ use kriegsspiel_server::{DEFAULT_PORT, Game};
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT));
+    let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("game server listening on ws://{addr}/ws");
-    kriegsspiel_server::serve(addr, Game::demo()).await
+    kriegsspiel_server::serve(listener, Game::demo()).await
 }

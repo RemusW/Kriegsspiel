@@ -31,9 +31,7 @@ export default function App() {
       <canvas ref={canvasRef} className="editor" />
       {screen === "menu" ? (
         <Menu
-          onHost={() => setScreen("game")}
-          onJoin={() => setScreen("game")}
-          onSettings={() => {}}
+          onEnterGame={() => setScreen("game")}
         />
       ) : (
         <GameScreen />

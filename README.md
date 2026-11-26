@@ -18,12 +18,15 @@ image on the top face.
 ```sh
 npm install
 
-# Desktop app, with the game server inside it
+# Desktop app; Host Game runs the game server inside it
 npm run tauri dev
+
+# Two desktop apps: host in one, join from the other
+npm run tauri:pair
 
 # Or, to work in a browser: the server and the client separately
 npm run server
-npm run dev        # then open http://localhost:1420
+npm run dev        # then open http://localhost:1420 and click Join Game
 ```
 
 ## Checks

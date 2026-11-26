@@ -99,7 +99,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created only
 
 All TypeScript lives in `client/`, all Rust in `crates/`. The root holds only the two
 workspace manifests (`Cargo.toml`, and a `package.json` with `client` as its one npm
-workspace and scripts that call into it), their lockfiles and the docs.
+workspace and scripts that call into it), their lockfiles, the docs, and `scripts/` for
+development launchers in plain Node (no build step, no dependencies).
 
 | Path | What it is |
 |---|---|
@@ -114,6 +115,7 @@ workspace and scripts that call into it), their lockfiles and the docs.
 | `client/src/engine/layers.ts` | `OVERLAY_LAYER`, the three.js layer for editor overlays such as outlines |
 | `client/src/engine/tools/` | `ToolInput` turns left-button input on the canvas into clicks and drags (with pointer capture) for the tool chosen in the store. A `Tool` is plain data (`select.ts`, `marquee.ts`, `spawn.ts`) listed in `TOOLS`, from which `ToolId` and the toolbar's labels are derived, so a tool is defined in one place. A press and release is a `click`; a drag past the threshold asks the tool to `begin` a `Gesture` (`MoveDrag`, `MarqueeGesture`) from a `PressHit`, the unit and table point that were under the pointer when the button went down (the scene may have moved under the press point by the time it is a drag, for example a formation turning under a held key), which `ToolInput` drives and then drops, so no gesture state outlives its drag. Tools reach the engine only through `EditorContext`. `MarqueeBox` draws the marquee |
 | `client/src/net/ServerConnection.ts` | The WebSocket to the server: reconnects, writes received boards into the store, and sends commands. One module-level instance, passed to the engine in `App.tsx`; `useGameConnection` opens and closes it. `sendBytes` sends an image as a binary message, the one thing a client sends that is not a command |
+| `client/src/net/host.ts` | `canHost` (true only in the desktop app) and `hostGame`, which calls `host_game`. The menu offers Host Game only where `canHost` holds; a browser can only join |
 | `client/src/net/endpoint.ts`, `client/src/net/assets.ts` | Where the server is (`socketEndpoint`, `httpEndpoint`), and everything that travels as bytes: `assetUrl` for a stored image, `assetId` to hash a file into its id, `addMap`/`setUnitImage` to upload and then use one and `removeMaps` to take maps off, `saveGame`/`loadGame` for whole files |
 | `client/src/engine/map/MapTable.ts` | The table top: one subdivided sheet per map on the board, kept by map id, plus a blank plane while there are none. `sync` is called with every board and only does what that board asks for: a sheet's geometry comes from the extent the board carries, so it is the right shape before its image has loaded, and the image itself is fetched by URL and owned by the sheet. `area` is what the camera is framed on |
 | `client/src/state/store.ts` | Zustand store shared by the UI and the engine: active tool, selection, latest board, connection status |
@@ -123,7 +125,8 @@ workspace and scripts that call into it), their lockfiles and the docs.
 | `crates/server/` | `kriegsspiel-server`: the authoritative game server as a library, plus a standalone binary |
 | `crates/server/src/assets.rs` | `AssetStore`: the images a game holds, keyed by the SHA-256 of their bytes. Reads each image's own header for its format and size (PNG and JPEG only) and never decodes pixels |
 | `crates/server/src/save.rs` | `pack` and `unpack`: a save file's bytes in and out. Knows only `Doc` and `AssetStore`, so it could move to a crate of its own unchanged if a tool outside the server ever has to read a save |
-| `crates/desktop/` | Umpire desktop app (Tauri; its docs call this folder `src-tauri`). Starts the game server in-process on port 7878 |
+| `crates/desktop/` | Umpire desktop app (Tauri; its docs call this folder `src-tauri`). Runs no server until the umpire clicks Host Game, which calls the `host_game` command: it binds port 7878 before answering, so a port already taken comes back to the menu as an error, and once the server runs it answers at once, so a reloaded window rejoins its game. The server then runs in-process for as long as the app does |
+| `scripts/tauri-pair.mjs` | `npm run tauri:pair`: two `tauri dev` processes sharing one Vite server. The second is given, through `--config`, no `beforeDevCommand` and a window titled "Kriegsspiel (2)", and starts once Vite is up. Refuses to start if port 1420 is already taken |
 
 Client dependencies go in `client/package.json` (`npm install <pkg> -w client`); the root
 `package.json` holds only the Tauri CLI. The Tauri CLI finds `crates/desktop/tauri.conf.json`
@@ -134,7 +137,8 @@ Commands, from the repository root:
 | Command | Does |
 |---|---|
 | `npm run tauri dev` | Desktop app with the embedded server and hot reload. In debug builds on macOS, Cmd+R (Develop > Reload) reloads the window |
-| `npm run server` and `npm run dev` | Standalone server plus the client at `http://localhost:1420`, for working in a browser |
+| `npm run tauri:pair` | Two desktop apps on one machine: host in one and join from the other, to try out what umpires see of each other. Both load the one Vite server, so client changes reload in both; a Rust change restarts both, back on the menu with nothing hosted |
+| `npm run server` and `npm run dev` | Standalone server plus the client at `http://localhost:1420`, for working in a browser. Click Join Game: only the desktop app can host |
 | `npm run build` | Typecheck and build the client |
 | `cargo test -p kriegsspiel-server` | Server and model tests; also regenerates `client/src/bindings/` |
 
@@ -516,6 +520,12 @@ as the browser; a native Save As dialog through `tauri-plugin-dialog` is not wir
 ## Progress log
 
 Update this as milestones land. One line each, newest first.
+
+- 2026-11-24: Hosting is the umpire's choice. The desktop app starts its server only when
+  Host Game is clicked (`host_game`), reports a port already in use on the menu, and keeps
+  the game running if the window reloads; a browser is offered only Join Game. `serve`
+  takes a listener its caller has bound. `npm run tauri:pair` runs two apps on one machine
+  to host in one and join from the other.
 
 - 2026-11-23: Undo history lasts exactly as long as the connection, and a finished
   connection no longer leaks the umpire it was. `client` now wraps `serve_client`, so the

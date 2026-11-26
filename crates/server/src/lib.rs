@@ -10,12 +10,9 @@ pub mod model;
 pub mod protocol;
 pub mod save;
 
-use std::{
-    net::SocketAddr,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 use axum::{
@@ -448,8 +445,9 @@ async fn upload(State(game): State<Game>, body: Bytes) -> Response {
     }
 }
 
-pub async fn serve(addr: SocketAddr, game: Game) -> std::io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(addr).await?;
+/// Serve `game` on a listener the caller has already bound, so the caller learns of a port
+/// already in use before it tells anyone the game is up.
+pub async fn serve(listener: tokio::net::TcpListener, game: Game) -> std::io::Result<()> {
     axum::serve(listener, router(game)).await
 }
 

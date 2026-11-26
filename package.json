@@ -9,7 +9,8 @@
     "typecheck": "npm run typecheck -w client",
     "preview": "npm run preview -w client",
     "server": "cargo run -p kriegsspiel-server",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:pair": "node scripts/tauri-pair.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
