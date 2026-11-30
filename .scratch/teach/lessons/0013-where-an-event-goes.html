@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where an Event Goes</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+<link rel="stylesheet" href="../assets/quiz.css">
+</head>
+<body>
+<main class="page">
+
+  <p class="eyebrow">Lesson 0013 &middot; Input from the ground up &middot; 2 of 4</p>
+  <h1>Where an event goes</h1>
+  <p class="standfirst">Lesson 0012 said the browser hands you events. This one follows a
+  single event from the moment the browser creates it: which element it is aimed at, the route
+  it travels through the page, and what the browser does once every listener has had its
+  turn. By the end you can say why every listener in this app sits exactly where it does.</p>
+
+  <h2><span class="n">00</span>First, from memory</h2>
+
+  <ol class="quiz" data-label="Warm-up">
+    <li class="q" data-answer="3">
+      <p class="prompt"><code>KeyState</code> keeps its own set of held keys because&hellip;</p>
+      <ul class="options">
+        <li>the browser drops keys between frames</li>
+        <li>keyup events carry no key code at all</li>
+        <li>the browser reports changes, never state</li>
+        <li>React cannot read keyboard events itself</li>
+      </ul>
+      <p class="why">Events are deltas; &ldquo;what is held&rdquo; is their integral, and you
+      keep it yourself.</p>
+    </li>
+    <li class="q" data-answer="1">
+      <p class="prompt">Which can interrupt the other: a listener, or your frame callback?</p>
+      <ul class="options">
+        <li>Neither: each job runs to completion</li>
+        <li>The frame can interrupt any listener</li>
+        <li>A listener can interrupt the frame</li>
+        <li>Both, whenever the display refreshes</li>
+      </ul>
+      <p class="why">One job at a time on the main thread. A listener is a job; your frame runs
+      in the rendering steps between jobs.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">01</span>Every event is aimed at one element</h2>
+
+  <p>The browser gives every event a <strong>target</strong>: the element it is about. How it
+  picks the target depends on the kind of event.</p>
+
+  <table>
+    <thead><tr><th>Event</th><th>Target</th></tr></thead>
+    <tbody>
+      <tr><td><code>keydown</code>, <code>keyup</code></td><td>the element that has
+      <strong>focus</strong>: &ldquo;the currently focused element which is processing the
+      keyboard activity&rdquo;, and &ldquo;if no suitable element is in focus, the event target
+      will be the <code>&lt;body&gt;</code> or the root&rdquo;
+      (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/keydown_event">MDN</a>)</td></tr>
+      <tr><td><code>pointerdown</code>, <code>pointermove</code>, <code>wheel</code></td>
+      <td>the element <strong>under the pointer</strong>, unless the pointer is captured, when
+      it is the capture element (lesson 0009)</td></tr>
+      <tr><td><code>blur</code> on the window</td><td>the window itself: focus has left the
+      page</td></tr>
+    </tbody>
+  </table>
+
+  <p class="with-note">So for keys, everything depends on focus. You move focus with
+  <kbd>Tab</kbd>, or by clicking something focusable. Which elements count as focusable
+  &ldquo;varies depending on the platform&rdquo;, and &ldquo;on Safari, following the behavior
+  of macOS, elements that aren't text input elements are not focusable by default&rdquo;
+  (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Document/activeElement">MDN</a>).
+  This app's desktop build on your Mac is WebKit, Safari's engine: &ldquo;Tauri uses WebKit on
+  macOS (through WKWebView)&rdquo;
+  (<a href="https://v2.tauri.app/reference/webview-versions/">Tauri</a>).</p>
+  <p class="note">So the same click on a toolbar button focuses it in Chrome and probably not in
+  the desktop app. Your code has to be right either way, and it is, for a reason section 02
+  gives.</p>
+
+  <p><strong>The canvas never takes focus.</strong> It has no <code>tabindex</code>, so it is
+  not focusable, so it is never the target of a key event. Hold on to that; it decides where
+  <code>KeyInput</code> must listen.</p>
+
+  <h2><span class="n">02</span>The route: down, then back up</h2>
+
+  <p class="with-note">An event does not just appear at its target. Think of the page as a
+  scene graph: the browser walks from the root down to the target node and back up again,
+  calling the listeners on every node it passes. The way down is <em>capture</em>, the way up is
+  <em>bubbling</em>, and by default your listeners only hear the way up: &ldquo;Event capture
+  is disabled by default. To enable it you have to pass the <code>capture</code> option&rdquo;
+  (<a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling">MDN</a>).</p>
+  <p class="note">Inside a listener, <code>event.target</code> is where the event was aimed and
+  <code>event.currentTarget</code> is the node whose listener is running. On the way up they
+  differ.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 240" role="img" aria-label="The route of a key event aimed at a focused button: down from the window through document, html, body, the React root and the toolbar to the button, then back up. Listeners on the window hear it on the way up.">
+      <defs>
+        <marker id="dn" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path class="darrow" d="M0,0 L6,3 L0,6 z"/></marker>
+        <marker id="upb" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path class="darrow-hot" d="M0,0 L6,3 L0,6 z"/></marker>
+      </defs>
+      <text class="dlabel" x="8" y="60">capture &#8595;</text>
+      <text class="dlabel" x="8" y="72">opt-in</text>
+      <text class="dlabel" x="8" y="172">bubble &#8593;</text>
+      <text class="dlabel" x="8" y="184">the default</text>
+      <line class="ddash" x1="168" y1="22" x2="168" y2="210" marker-end="url(#dn)"/>
+      <line class="dhot" x1="184" y1="214" x2="184" y2="26" marker-end="url(#upb)"/>
+
+      <rect class="dfill" x="200" y="12" width="160" height="24"/>
+      <text class="dlabel" x="208" y="28">window</text>
+      <rect class="dbox" x="200" y="44" width="160" height="24"/>
+      <text class="dlabel" x="208" y="60">document</text>
+      <rect class="dbox" x="200" y="76" width="160" height="24"/>
+      <text class="dlabel" x="208" y="92">&lt;html&gt;</text>
+      <rect class="dbox" x="200" y="108" width="160" height="24"/>
+      <text class="dlabel" x="208" y="124">&lt;body&gt;</text>
+      <rect class="dfill" x="200" y="140" width="160" height="24"/>
+      <text class="dlabel" x="208" y="156">&lt;div id="root"&gt;</text>
+      <rect class="dbox" x="200" y="172" width="160" height="24"/>
+      <text class="dlabel" x="208" y="188">toolbar &lt;div&gt;</text>
+      <rect class="dfill" x="200" y="204" width="160" height="24"/>
+      <text class="dlabel" x="208" y="220">&lt;button&gt;</text>
+
+      <text class="dlabel" x="376" y="28">KeyInput, KeyState, timeline, FileBar</text>
+      <text class="dlabel" x="376" y="156">React's listeners for every onClick</text>
+      <text class="dlabel" x="376" y="220">target: the focused button</text>
+    </svg>
+    <figcaption>A key press while a toolbar button has focus. The event is aimed at the button
+    and bubbles up through every ancestor to the window. Shaded: nodes with listeners on them.
+    The tree is simplified.</figcaption>
+  </figure>
+
+  <p>The consequence is the whole point of this lesson: <strong>a listener on an ancestor hears
+  every event aimed at anything inside it.</strong> The window is the top of every route, and
+  for keys MDN says so outright: &ldquo;The event bubbles. It can reach Document and
+  Window.&rdquo; So a listener on the window hears every key press in the page, wherever focus
+  happens to be, button or body, Chrome or WebKit.</p>
+
+  <p class="with-note">A listener could cut the route short with <code>stopPropagation()</code>,
+  which &ldquo;prevents the event from bubbling up to any other elements&rdquo;. Nothing in this
+  app calls it. That is why <code>KeyInput</code> and <code>KeyState</code> can both listen on
+  the window without either stealing keys from the other. The cost is that each must decide for
+  itself what to ignore: <code>KeyState</code> drops anything pressed with Ctrl, Cmd or Alt
+  (<code>KeyState.ts:68</code>), and both skip keys typed into text fields.</p>
+  <p class="note">Checked by search: no <code>stopPropagation</code> anywhere in
+  <code>client/src</code>.</p>
+
+  <p class="with-note">The same mechanism has a name when you use it on purpose:
+  <strong>event delegation</strong>, where &ldquo;we set the event listener on their parent and
+  have events that happen on them bubble up to their parent&rdquo;. React does exactly this.
+  Your <code>onClick</code> is not a listener on the button. React &ldquo;will attach them to
+  the root DOM container into which your React tree is rendered&rdquo;
+  (<a href="https://legacy.reactjs.org/blog/2020/10/20/react-v17.html">React 17</a>), hears the
+  click bubble up to <code>#root</code>, and calls your handler from there.</p>
+  <p class="note">That is the shaded <code>&lt;div id="root"&gt;</code> in the diagram.</p>
+
+  <h2><span class="n">03</span>After the trip: the default action</h2>
+
+  <p>Once the event has been up and down, the browser does its own thing with it: Space scrolls
+  the page, Enter presses a focused button, Ctrl+Z undoes typing in a field, the wheel scrolls,
+  a right-click opens a menu. A listener can cancel that. <code>preventDefault()</code>
+  &ldquo;tells the user agent that the event is being explicitly handled, so its default
+  action, such as page scrolling, link navigation, or pasting text, should not be taken&rdquo;
+  (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/preventDefault">MDN</a>).</p>
+
+  <p>Two switches, independent of each other. <code>preventDefault</code> does not stop the
+  route, &ldquo;the event continues to propagate as usual&rdquo;, and
+  <code>stopPropagation</code> does not stop the default action.</p>
+
+  <table>
+    <thead><tr><th>Where</th><th>Event</th><th>Default cancelled</th></tr></thead>
+    <tbody>
+      <tr><td><code>KeyInput</code> (on <code>main</code>)</td><td>a bound key</td><td>the
+      browser's own shortcut, such as its undo</td></tr>
+      <tr><td><code>FlyController.ts:118</code></td><td>contextmenu</td><td>the right-click menu,
+      since right-drag turns the camera</td></tr>
+      <tr><td><code>FlyController.ts:123</code></td><td>wheel</td><td>scrolling, since the wheel
+      moves the camera</td></tr>
+      <tr><td><code>FileBar.tsx:75</code></td><td>dragover</td><td>refusing the drop: &ldquo;in
+      order for the <code>drop</code> event to fire, the element must also cancel the
+      <code>dragover</code> event&rdquo;
+      (<a href="https://developer.mozilla.org/en-US/docs/Web/API/HTML_Drag_and_Drop_API/File_drag_and_drop">MDN</a>)</td></tr>
+      <tr><td><code>FileBar.tsx:77</code></td><td>drop</td><td>the browser &ldquo;opening or
+      downloading the file&rdquo; itself</td></tr>
+    </tbody>
+  </table>
+
+  <p class="with-note">One catch on the wheel. A listener can promise never to cancel, by being
+  <em>passive</em>, and then &ldquo;if a passive listener calls <code>preventDefault()</code>,
+  nothing will happen&rdquo;. Wheel listeners are passive by default on the window, the document
+  and the body, but not on other elements
+  (<a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener">MDN</a>).
+  <code>FlyController</code> listens on the canvas with <code>{ passive: false }</code>, which
+  there is already the default, so the option states it rather than changes it.</p>
+  <p class="note">Move that listener to the window without the option, and its
+  <code>preventDefault</code> would stop working: whatever the browser does with a wheel by
+  default, scrolling or zooming the page, would happen as well, and the console may warn.</p>
+
+  <p>And the reverse case, where cancelling is the bug: <code>belongsToControl</code> exists so
+  that <code>KeyInput</code> leaves Enter and Space alone while a button has focus, because
+  that default action <em>is</em> the button working from the keyboard
+  (<code>textInput.ts:14&ndash;19</code>).</p>
+
+  <h2><span class="n">04</span>Why every listener sits where it does</h2>
+
+  <table>
+    <thead><tr><th>Listener</th><th>On</th><th>Because</th></tr></thead>
+    <tbody>
+      <tr><td><code>KeyInput</code>, <code>KeyState</code></td><td>window</td><td>Keys are aimed
+      at focus, the canvas can never have focus, and every key bubbles to the window</td></tr>
+      <tr><td><code>ToolInput</code>, <code>FlyController</code></td><td>canvas</td><td>Only
+      presses that start on the scene: a press on the toolbar must not start a drag. Pointer
+      capture keeps the rest of a drag coming once it leaves the canvas</td></tr>
+      <tr><td>Timeline dropdown</td><td>window</td><td>It must hear a press anywhere, the canvas
+      included, then checks <code>event.target</code> to see whether it was inside its own panel
+      (<code>Timeline.tsx:42&ndash;43</code>)</td></tr>
+      <tr><td><code>FileBar</code></td><td>window</td><td>A file may be dropped
+      anywhere</td></tr>
+      <tr><td>React <code>onClick</code></td><td><code>#root</code></td><td>React's delegation,
+      not your choice</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">05</span>Check yourself</h2>
+
+  <ol class="quiz" data-label="Check">
+    <li class="q" data-answer="1">
+      <p class="prompt">In Chrome you click the Select tool button, then press <kbd>Q</kbd>.
+      Does the selection turn?</p>
+      <ul class="options">
+        <li>Yes: the key bubbles from the button up</li>
+        <li>No: the focused button takes every key</li>
+        <li>No: keys only ever reach the canvas</li>
+        <li>Yes, but only after clicking the canvas</li>
+      </ul>
+      <p class="why">The keydown is aimed at the focused button and bubbles through every
+      ancestor to the window, where <code>KeyInput</code> hears it.</p>
+    </li>
+    <li class="q" data-answer="3">
+      <p class="prompt">Why could <code>KeyInput</code> not listen on the canvas instead?</p>
+      <ul class="options">
+        <li>The canvas only receives pointer events</li>
+        <li>React already owns the canvas element</li>
+        <li>The canvas never has focus, so gets no keys</li>
+        <li>Two keyboard listeners would collide there</li>
+      </ul>
+      <p class="why">Key events are aimed at the focused element, and a canvas without
+      <code>tabindex</code> cannot be focused, so no key event would ever be aimed at it or pass
+      through it.</p>
+    </li>
+    <li class="q" data-answer="2">
+      <p class="prompt">A listener calls <code>preventDefault()</code> on a keydown. What still
+      happens?</p>
+      <ul class="options">
+        <li>Nothing: the event stops right there</li>
+        <li>Other listeners on its route still run</li>
+        <li>Only listeners on the target still run</li>
+        <li>The browser's default still runs once</li>
+      </ul>
+      <p class="why">It cancels the default action only. The route continues; stopping that is
+      <code>stopPropagation</code>'s job.</p>
+    </li>
+    <li class="q" data-answer="4">
+      <p class="prompt">Where does React put the listener behind a button's
+      <code>onClick</code>?</p>
+      <ul class="options">
+        <li>On the button element it renders</li>
+        <li>On the window, beside KeyInput's</li>
+        <li>On the document, as React 16 did</li>
+        <li>On the root container it renders into</li>
+      </ul>
+      <p class="why">Since React 17, on the root container: delegation. The click bubbles up to
+      it from the button.</p>
+    </li>
+    <li class="q" data-answer="2">
+      <p class="prompt"><code>FlyController</code>'s wheel listener moves to the window, with no
+      options. What changes?</p>
+      <ul class="options">
+        <li>The camera zooms twice for every notch</li>
+        <li>Its preventDefault no longer cancels anything</li>
+        <li>The canvas stops receiving wheel events</li>
+        <li>React handles the wheel before it does</li>
+      </ul>
+      <p class="why">Wheel listeners on the window default to passive, and a passive listener's
+      <code>preventDefault</code> does nothing.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">06</span>Say it aloud</h2>
+
+  <p><strong>Follow one press of <kbd>Q</kbd> from the keyboard to <code>KeyInput</code>: name
+  its target, its route, and what <code>KeyInput</code> may and may not cancel. Then say what
+  would happen if <code>KeyInput</code> listened on the canvas.</strong></p>
+
+  <details class="hint">
+    <summary>One way to say it</summary>
+    <p>&ldquo;The keydown is aimed at whatever has focus, a button if one has it, otherwise the
+    body. It bubbles from there up through every ancestor to the window, and nothing in the app
+    stops it, so <code>KeyInput</code>'s window listener hears it. Q is bound, so
+    <code>KeyInput</code> calls <code>preventDefault</code>, which cancels the browser's own
+    handling but not the route, so <code>KeyState</code> hears it too. It must not cancel Enter
+    or Space on a focused button, because that default is the button working. On the canvas it
+    would hear nothing: the canvas can't take focus, so no key is ever aimed at it.&rdquo;</p>
+  </details>
+
+  <h2><span class="n">07</span>Read this next</h2>
+
+  <p><a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling">MDN:
+  Event bubbling</a>. Short, with live examples you can click, and it covers this lesson's
+  section 02 in more depth: <code>target</code> versus <code>currentTarget</code>, capture,
+  <code>stopPropagation</code> and delegation. If any part of section 02 felt abstract, the
+  examples there make it concrete in a minute.</p>
+
+  <h2 id="next"><span class="n">08</span>Next</h2>
+
+  <div class="nextup">
+    <p><strong>0014, from events to facts.</strong> Stage 4. Events say what changed;
+    interpretation turns a stream of them into facts the rest of the app can use: that this
+    press was a click and that one a drag, that Q is being held, that Shift means
+    <em>extend</em>. Where lessons 0009 and 0010 started, this time with the ground under
+    them.</p>
+  </div>
+
+  <div class="ask">
+    <p><strong>Ask me.</strong> Anything here, and especially anything about focus, which
+    behaves differently across browsers in ways this lesson only touched. If you want to see a
+    route for yourself, ask and I will give you three lines to paste into the devtools console
+    that log every listener an event passes.</p>
+  </div>
+
+  <p class="srcline" style="margin-top:3rem">
+    <a href="../reference/input-path.html">Input cheat sheet</a> &middot;
+    <a href="0012-what-arrives-and-when.html">&larr; 0012 What arrives, and when</a> &middot;
+    <a href="../GLOSSARY.md">Glossary</a>
+  </p>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

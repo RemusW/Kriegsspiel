@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meaning, Not Keys</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+<link rel="stylesheet" href="../assets/quiz.css">
+</head>
+<body>
+<main class="page">
+
+  <p class="eyebrow">Lesson 0010 &middot; The first hop: input</p>
+  <h1>Meaning, not keys</h1>
+  <p class="standfirst">The keymap turns keys into meanings through one table. At runtime that
+  table is careful. At compile time it is meant to be checked: every action present, no typos.
+  Today it is not checked at all, and by the end of this lesson you will have fixed that
+  yourself, with the compiler as the feedback loop.</p>
+
+  <h2><span class="n">00</span>First, from memory</h2>
+
+  <ol class="quiz" data-label="Warm-up">
+    <li class="q" data-answer="2">
+      <p class="prompt">What does <code>MoveDrag</code> hold that <code>selectTool</code> does
+      not?</p>
+      <ul class="options">
+        <li>A reference to the engine it runs in</li>
+        <li>Data that belongs to one drag only</li>
+        <li>Its own copy of the key bindings</li>
+        <li>The pointer capture for its press</li>
+      </ul>
+      <p class="why">Its <code>origin</code> and its <code>input</code>, which mean nothing
+      outside that one drag. That is why it needs an instance per drag. The count follows from
+      the state, not the other way round: a singleton class would also give you one select
+      tool. Neither holds the engine; both are handed <code>context</code>.</p>
+    </li>
+    <li class="q" data-answer="2">
+      <p class="prompt">Which declaration leaves <code>x.id</code> with the type
+      <code>"a"</code>?</p>
+      <ul class="options">
+        <li><code>const x: { id: string } = { id: "a" }</code></li>
+        <li><code>const x = { id: "a" } as const satisfies { id: string }</code></li>
+      </ul>
+      <p class="why">The second. An annotation <em>is</em> the variable's type, so the first is
+      <code>{ id: string }</code> whatever you assign. It is an upcast: the value is still
+      <code>"a"</code>, but you can only see it through the base type. Section 04 says why the
+      second works.</p>
+    </li>
+    <li class="q" data-answer="1">
+      <p class="prompt">The window loses focus while <kbd>E</kbd> is turning the selection.
+      What happens to the turn so far?</p>
+      <ul class="options">
+        <li>Kept, since the keys were held on purpose</li>
+        <li>Discarded, since no keyup ever arrived</li>
+        <li>Frozen until the window has focus again</li>
+        <li>Replayed when the window regains focus</li>
+      </ul>
+      <p class="why">Kept. <code>blur</code> ends every hold rather than cancelling it
+      (<code>KeyInput.ts:71</code>), and if <kbd>E</kbd> was the only input, the
+      <code>place</code> goes out.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">01</span>Three vocabularies, one table</h2>
+
+  <p>Keyboard input in this client is spoken in three vocabularies, and only one file
+  translates between them:</p>
+
+  <table>
+    <thead><tr><th>Vocabulary</th><th>Says</th><th>Values</th><th>Who may use it</th></tr></thead>
+    <tbody>
+      <tr><td><code>Chord</code></td><td>which modifier key is down</td>
+      <td><code>shift</code>, <code>ctrl</code>, <code>alt</code>, <code>meta</code></td>
+      <td><code>Keymap</code> only (<code>Modifier.ts:11</code>)</td></tr>
+      <tr><td><code>Modifier</code></td><td>what a held key <em>means</em></td>
+      <td><code>extend</code>, <code>fast</code></td><td>tools and the camera</td></tr>
+      <tr><td><code>ActionId</code></td><td>what a key press <em>asks for</em></td>
+      <td><code>undo</code>, <code>turnLeft</code>, &hellip;</td><td><code>KeyInput</code></td></tr>
+    </tbody>
+  </table>
+
+  <p class="with-note"><code>Bindings</code> is the table between them, and it is plain data
+  kept in the store (<code>Keymap.ts:19&ndash;24</code>). That is the whole point of the
+  design: &ldquo;nothing else in the client names a key&rdquo;, so a settings menu only has to
+  write a new table, and the engine passes it to the keymap on the next store change
+  (<code>KriegsspielEngine.ts:123</code>). Nystrom's
+  <a href="https://gameprogrammingpatterns.com/command.html">Command</a> chapter gives the
+  reason in one line: to let players remap controls, &ldquo;we need an object that we can use
+  to represent a game action.&rdquo; Here the object is an <code>Action</code>, and the table
+  refers to it by id.</p>
+  <p class="note">This is your guess from last time, made precise: an action is identified by
+  name, so anything holding the name can trigger it. Today only <code>KeyInput</code> does;
+  the timeline bar sends the same commands on its own.</p>
+
+  <p class="with-note">A binding names a key by <code>KeyboardEvent.code</code>, which
+  &ldquo;represents a physical key on the keyboard (as opposed to the character generated by
+  pressing the key)&rdquo; (<a href="https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/code">MDN</a>).
+  That is right for keys chosen for where they sit: <kbd>Q</kbd>/<kbd>E</kbd> either side of
+  <kbd>W</kbd>, and the camera's <kbd>WASD</kbd>. It costs something for keys chosen for their
+  letter. On a French AZERTY keyboard, <code>"KeyZ"</code> is the key labelled W, so undo is
+  Ctrl+W.</p>
+  <p class="note">A trade-off to be able to defend, not a bug. Changing it would mean each
+  binding choosing whether it names a position or a character, which doubles what a settings
+  menu has to show.</p>
+
+  <h2><span class="n">02</span>Two kinds of match</h2>
+
+  <p>The keymap answers two different questions, and it deliberately answers them with two
+  different tests:</p>
+
+<pre><code><span class="c">/** Exactly this key with exactly these modifiers, and no others held. */</span>
+function matches(binding: KeyBinding, event: KeyboardEvent): boolean {
+  if (event.code !== binding.code) return false;
+  return CHORDS.every(
+    (chord) =&gt; IS_HELD[chord](event) <span class="k">===</span> binding.chords.includes(chord),
+  );
+}
+
+holds(modifier: Modifier, state: ChordState): boolean {
+  const chords = this.bindings.modifiers[modifier];
+  return chords.length &gt; 0 &amp;&amp;
+    <span class="k">chords.every((chord) =&gt; IS_HELD[chord](state))</span>;
+}</code></pre>
+  <p class="srcline">client/src/engine/input/Keymap.ts:53&ndash;59 and 70&ndash;73</p>
+
+  <p><strong>Actions match exactly.</strong> Every one of the four chords must be held if and
+  only if the binding lists it. Without that, Ctrl+Shift+Z would also satisfy undo's
+  Ctrl+Z. <code>action()</code> returns the first match in table order
+  (<code>Keymap.ts:85&ndash;92</code>), undo is listed before redo, and redo would never
+  run.</p>
+
+  <p><strong>Modifiers match as a subset.</strong> Every chord the modifier lists must be held,
+  and anything else may be too. A modifier qualifies another input, a click or a drag, so a
+  stray Ctrl should not cancel the <code>extend</code> that Shift asked for.</p>
+
+  <p class="with-note">Each test is right on its own. Together they explain the step in lesson
+  0009's walkthrough: while Shift is held for <code>extend</code>, Shift+<kbd>Q</kbd> matches
+  no binding, so the turn does not start until Shift comes up.</p>
+  <p class="note">The end of a hold is matched more loosely than its start: by key alone,
+  &ldquo;whatever modifiers are held by the time it comes up&rdquo;
+  (<code>KeyInput.ts:59</code>). An end that failed to match would strand a lifetime, the
+  failure lesson 0009 was about.</p>
+
+  <h2><span class="n">03</span>The table is only as honest as its key type</h2>
+
+  <p>The table is typed so that the compiler should keep it complete:</p>
+
+<pre><code><span class="c">// Keymap.ts:23</span>
+readonly actions: Readonly&lt;Record&lt;<span class="k">ActionId</span>, readonly KeyBinding[]&gt;&gt;;
+
+<span class="c">// Action.ts:60</span>
+export type ActionId = (typeof ACTIONS)[number]["id"];</code></pre>
+
+  <p>If <code>ActionId</code> is the union of the ten ids, a <code>Record</code> over it must
+  name every action and may name nothing else. Adding an action to <code>ACTIONS</code> then
+  makes the compiler point at <code>DEFAULT_BINDINGS</code> until you bind it. The same goes for
+  <code>ToolId</code> and the store's <code>tool</code>.</p>
+
+  <div class="callout">
+    <span class="label">What is actually there</span>
+    <p><code>ActionId</code> is <code>string</code>, and so is <code>ToolId</code>. Under the
+    project's own tsconfig, <code>const probe: ActionId = "nope"</code> compiles. So a typo in
+    <code>DEFAULT_BINDINGS</code> compiles, a missing entry compiles, and
+    <code>setTool("selct")</code> compiles; <code>toolById</code> then returns
+    <code>undefined</code> and the left button silently does nothing. Nothing is wrong at runtime
+    today, because every id happens to be spelled right. The guard on the <em>next</em> change is
+    what is missing.</p>
+  </div>
+
+  <h2><span class="n">04</span>Why six literals died and four survived</h2>
+
+  <p>TypeScript has two kinds of literal type, and the difference decides everything here. In
+  the words of the
+  <a href="https://github.com/microsoft/TypeScript/pull/10676">pull request that introduced
+  them</a>: &ldquo;The type of a string or numeric literal occurring in an expression is a
+  widening literal type&rdquo;, while &ldquo;the type of a string or numeric literal occurring
+  in a type is a non-widening literal type.&rdquo; A widening literal stays narrow only until it
+  lands somewhere mutable.</p>
+
+  <h3>Rule one: an object property widens</h3>
+
+  <p>&ldquo;The type inferred for a property in an object literal is the widened literal type of
+  the expression unless the property has a contextual type that includes literal types.&rdquo;
+  So <code>{ id: "undo" }</code> has <code>id: string</code>, because TypeScript assumes you
+  might reassign the property later. <code>satisfies PressAction</code> does supply a contextual
+  type, but that type is <code>string</code>, which includes no literal types, so nothing is
+  saved. It is true that <code>satisfies</code> works &ldquo;without changing the resulting type
+  of that expression&rdquo; (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html">TS 4.9</a>);
+  the type was already <code>string</code>.</p>
+
+  <table>
+    <thead><tr><th>Written as</th><th>Type of <code>id</code></th></tr></thead>
+    <tbody>
+      <tr><td><code>{ id: "undo" }</code></td><td><code>string</code></td></tr>
+      <tr><td><code>{ id: "undo" } satisfies PressAction</code></td><td><code>string</code></td></tr>
+      <tr><td><code>const a: PressAction = { id: "undo" as const }</code></td><td><code>string</code>: the annotation wins</td></tr>
+      <tr><td><code>{ id: "undo" } as const satisfies PressAction</code></td><td><code>"undo"</code></td></tr>
+      <tr><td><code>const p: "undo" = "undo"; { id: p }</code></td><td><code>"undo"</code>: <code>p</code>'s type is written in a type, so it does not widen</td></tr>
+    </tbody>
+  </table>
+
+  <p><code>as const</code> is the switch: &ldquo;no literal types in that expression should be
+  widened&rdquo;, and &ldquo;object literals get <code>readonly</code> properties&rdquo;
+  (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-3-4.html">TS 3.4</a>).
+  A <code>readonly</code> property cannot be reassigned, so there is no reason left to widen it.
+  The <code>as const</code> on <code>ACTIONS</code> itself cannot help: it applies to the array
+  literal, and the objects in it were typed where they were declared.</p>
+
+  <h3>Rule two: inference for a type parameter</h3>
+
+  <p>The four placement actions come from <code>manipulateAction&lt;Id extends string&gt;(id:
+  Id, &hellip;)</code> (<code>placement.ts:25</code>). At the call
+  <code>manipulateAction("turnLeft", &hellip;)</code>, TypeScript infers <code>Id</code> from
+  the argument, and widens that inference only if three things are all true. The second is the
+  one that matters here: &ldquo;T has no constraint or its constraint does not include primitive
+  or literal types.&rdquo; <code>extends string</code> is a constraint that includes a primitive,
+  so <code>Id</code> stays <code>"turnLeft"</code>. Inside, the object's <code>id</code> has
+  type <code>Id</code>, a type rather than an expression, so rule one never applies to it.</p>
+
+  <table>
+    <thead><tr><th>Function</th><th><code>f("turnLeft").id</code></th></tr></thead>
+    <tbody>
+      <tr><td><code>&lt;Id extends string&gt;(id: Id) =&gt; ({ id })</code></td><td><code>"turnLeft"</code></td></tr>
+      <tr><td><code>&lt;Id&gt;(id: Id) =&gt; ({ id })</code></td><td><code>string</code></td></tr>
+      <tr><td><code>&lt;Id&gt;(id: Id): Id</code> &nbsp;(returned at top level)</td><td><code>"turnLeft"</code>, by the third condition</td></tr>
+      <tr><td><code>&lt;const Id&gt;(id: Id) =&gt; ({ id })</code></td><td><code>"turnLeft"</code>: TS 5.0's const type parameters</td></tr>
+      <tr><td><code>(id: string) =&gt; ({ id })</code></td><td><code>string</code></td></tr>
+    </tbody>
+  </table>
+
+  <p class="with-note">So <code>extends string</code> looks like documentation and is
+  load-bearing: delete it and those four ids widen too.</p>
+  <p class="note">Every row in both tables was compiled under the project's tsconfig
+  (TypeScript 6.0.3), not recalled.</p>
+
+  <h3>Rule three: a union containing <code>string</code> is <code>string</code></h3>
+
+  <p>Four literals and six <code>string</code>s make <code>"turnLeft" | "turnRight" | "grow" |
+  "shrink" | string</code>, and every literal there is already a <code>string</code>, so the
+  union reduces to <code>string</code>. One widened id is enough to erase the other nine.</p>
+
+  <h2><span class="n">05</span>Fix it yourself</h2>
+
+  <p>The loop is <code>npm run typecheck</code> from the repository root: a few seconds,
+  automatic, and it lists every mistake. I ran each step below on a throwaway copy of the
+  client and then deleted it, so there is still no worked solution in the workspace, but every
+  expected result is one I saw.</p>
+
+  <ol class="steps">
+    <li><strong>See the hole.</strong> Add <code>export const probe: ActionId = "nope";</code> at
+    the end of <code>client/src/engine/actions/Action.ts</code>. Predict, then run the
+    typecheck.</li>
+    <li class="hot"><strong>Fix the six press actions and the three tools.</strong> They are in
+    <code>actions/history.ts</code>, <code>actions/turns.ts</code>, and
+    <code>tools/select.ts</code>, <code>marquee.ts</code> and <code>spawn.ts</code>. Leave
+    <code>placement.ts</code> alone, and be able to say why.</li>
+    <li><strong>Run it again.</strong> The probe should now fail, and its message is worth
+    reading. Then delete the probe.</li>
+    <li><strong>Make the compiler earn its keep.</strong> In <code>DEFAULT_BINDINGS</code>,
+    rename <code>undo</code> to <code>undoo</code>, run, and put it back. Then delete the
+    <code>restoreTurn: []</code> line, run, and put it back.</li>
+    <li><strong>Optional: keep it fixed.</strong> Add a line that fails to compile if
+    <code>ActionId</code> ever widens again, and prove it by removing one of your changes.</li>
+  </ol>
+
+  <details class="hint">
+    <summary>Step 1: what you should see</summary>
+    <p>Nothing. It compiles, because <code>"nope"</code> is a <code>string</code>.</p>
+  </details>
+
+  <details class="hint">
+    <summary>Step 2: the change</summary>
+    <p>Put <code>as const</code> in front of each <code>satisfies</code>:
+    <code>} as const satisfies PressAction;</code> and <code>} as const satisfies Tool;</code>.
+    Nine edits. <code>placement.ts</code> needs none, because its ids already survive through
+    the type parameter. The fix causes no errors anywhere else; I checked.</p>
+  </details>
+
+  <details class="hint">
+    <summary>Step 3 and step 4: what you should see</summary>
+    <p>The probe: <code>Type '"nope"' is not assignable to type '"undo" | "redo" | "recordTurn"
+    | "restoreTurn" | "turnLeft" | "turnRight" | "grow" | "shrink" | "previousTurn" |
+    "nextTurn"'</code>. That union is <code>ActionId</code>, finally visible.</p>
+    <p>The typo: <code>'undoo' does not exist in type 'Readonly&lt;Record&lt;&hellip;&gt;&gt;'.
+    Did you mean to write 'undo'?</code> The missing line: <code>Property 'restoreTurn' is
+    missing</code>. And a stray <code>setTool("selct")</code> would now get <code>Did you mean
+    '"select"'?</code></p>
+  </details>
+
+  <details class="hint">
+    <summary>Step 5: one way to write the guard</summary>
+    <p>A statement, not a declaration, so the project's <code>noUnusedLocals</code> has nothing
+    to complain about:</p>
+    <p><code>true satisfies (string extends ActionId ? never : true);</code></p>
+    <p>If <code>ActionId</code> is <code>string</code>, the condition picks <code>never</code>
+    and the line fails with &ldquo;Type 'true' does not satisfy the expected type
+    'never'&rdquo;. Do the same for <code>ToolId</code>. Whether the cryptic message is worth
+    the protection is your call.</p>
+  </details>
+
+  <p class="with-note">When you have done it, the layout table in <code>CLAUDE.md</code>, which
+  says <code>ActionId</code> and <code>ToolId</code> are derived from their lists, becomes true
+  in the sense that matters.</p>
+  <p class="note">Worth a thought while you are in there: <code>placement.ts:25</code>'s
+  <code>extends string</code> now carries weight it does not announce. The repo's comment rules
+  ask for comments on exactly that kind of non-obvious consequence.</p>
+
+  <h2><span class="n">06</span>Check yourself</h2>
+
+  <ol class="quiz" data-label="Check">
+    <li class="q" data-answer="2">
+      <p class="prompt">You press Ctrl+Shift+Z. Why does undo not fire as well?</p>
+      <ul class="options">
+        <li>Redo is listed first in the bindings</li>
+        <li>Bindings must match their chords exactly</li>
+        <li>KeyInput runs every matching action once</li>
+        <li>The browser swallows Ctrl+Shift combinations</li>
+      </ul>
+      <p class="why">Exact match: Shift is held and undo's binding does not list it. Redo is
+      listed <em>second</em>, which is why a looser test would make it unreachable.</p>
+    </li>
+    <li class="q" data-answer="4">
+      <p class="prompt">Shift is held for <code>extend</code>, Ctrl is down too, and you click a
+      unit. Is <code>extend</code> on?</p>
+      <ul class="options">
+        <li>No: modifiers must match exactly too</li>
+        <li>No: Ctrl cancels every other modifier</li>
+        <li>Yes, but only on macOS with Cmd held</li>
+        <li>Yes: a modifier needs only its own keys</li>
+      </ul>
+      <p class="why">Modifiers are a subset test (<code>Keymap.ts:70</code>). A modifier
+      qualifies another input, so extra keys do not cancel it.</p>
+    </li>
+    <li class="q" data-answer="1">
+      <p class="prompt">Every action is fixed, but <code>ACTIONS</code> is declared
+      <code>const ACTIONS: readonly Action[] = [&hellip;]</code>. What is
+      <code>ActionId</code>?</p>
+      <ul class="options">
+        <li>string: the annotation hides each literal</li>
+        <li>The union of all ten literal action ids</li>
+        <li>never: the annotation conflicts with them</li>
+        <li>Only the four manipulateAction ids</li>
+      </ul>
+      <p class="why">The annotation is the variable's type, and <code>Action</code>'s
+      <code>id</code> is <code>string</code>: the upcast again, one level up. Compiled and
+      confirmed.</p>
+    </li>
+    <li class="q" data-answer="3">
+      <p class="prompt">Before your fix, someone deletes <code>extends string</code> from
+      <code>manipulateAction</code>. What happens to its four ids?</p>
+      <ul class="options">
+        <li>Nothing: as const on ACTIONS keeps them</li>
+        <li>They stay literal: the generic still infers</li>
+        <li>They widen to string like the other six</li>
+        <li>Compile error: Id needs a constraint now</li>
+      </ul>
+      <p class="why">An unconstrained <code>Id</code> that does not appear at the top level of
+      the return type is widened by inference. Nothing visible changes, since
+      <code>ActionId</code> was already <code>string</code>, which is exactly how it would go
+      unnoticed.</p>
+    </li>
+    <li class="q" data-answer="2">
+      <p class="prompt">Why does <code>satisfies PressAction</code> alone not keep
+      <code>"undo"</code>?</p>
+      <ul class="options">
+        <li>It changes the type to PressAction's own</li>
+        <li>Its contextual type, string, has no literals</li>
+        <li>It only checks functions, not data fields</li>
+        <li>It runs after the types have been erased</li>
+      </ul>
+      <p class="why">A property keeps its literal only if its contextual type includes literal
+      types. <code>satisfies</code> does not change the type (that is the first option's
+      mistake); the type had already widened.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">07</span>Say it aloud</h2>
+
+  <p>To an interviewer, in under a minute: <strong>why <code>ActionId</code> was
+  <code>string</code>, why four ids escaped, and what your change did.</strong> Use the words
+  <em>widening</em>, <em>contextual type</em> and <em>inference</em>.</p>
+
+  <details class="hint">
+    <summary>One way to say it</summary>
+    <p>&ldquo;The id type is derived from the list of actions, so the bindings table has to name
+    every action. But a string written in an object literal gets a widening literal type, and an
+    object property widens to <code>string</code> unless its contextual type includes literals.
+    <code>satisfies</code> only gave it <code>string</code>, so six ids widened, and one
+    <code>string</code> in a union swallows the rest. Four survived because they went through a
+    generic whose constraint includes a primitive, and inference does not widen those. Adding
+    <code>as const</code> made the properties readonly and unwidened, and now a typo in the
+    bindings is a compile error.&rdquo;</p>
+  </details>
+
+  <h2><span class="n">08</span>Read this next</h2>
+
+  <p><a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html">TypeScript
+  4.9 release notes: the <code>satisfies</code> operator</a>. Short, and its example is your
+  bug in miniature: a typo (<code>bleu</code>) that an annotation would catch only by throwing
+  away the specific types, and <code>satisfies</code> catches while keeping them. Read it
+  asking the question this lesson raised: <em>which</em> specific types does it keep, and when
+  were they already gone?</p>
+
+  <p>For the rules themselves, the description of
+  <a href="https://github.com/microsoft/TypeScript/pull/10676">PR #10676</a> is the closest
+  thing to a spec for widening. It is dense; read its two lists and skip the rest. For the
+  keymap half, Nystrom's
+  <a href="https://gameprogrammingpatterns.com/command.html">Command</a> chapter, the
+  &ldquo;Configuring Input&rdquo; section.</p>
+
+  <h2 id="next"><span class="n">09</span>Next</h2>
+
+  <div class="nextup">
+    <p><strong>0011, build it.</strong> <a href="0011-build-keyboard-actions.html">Keyboard
+    actions, from scratch</a>, on the branch <code>learn/keyboard-actions</code>: hard-wired
+    first, types last. Added after this lesson proved too much at once.</p>
+    <p><strong>0012, many inputs, one edit.</strong> The maths inside
+    <code>Manipulation</code>: why each input keeps a running total instead of adding a little
+    each frame, why every frame starts again from the units as they were at the start, and why
+    scale travels as a logarithm. Also <code>PressPoint</code>, the piece of the keymap this
+    lesson left out: why a drag reads its modifiers at the press while the marquee reads them at
+    the release.</p>
+  </div>
+
+  <div class="ask">
+    <p><strong>Ask me.</strong> Anything that did not land, and especially: <em>whether
+    bindings should name characters for letter shortcuts</em> and what that would cost;
+    <em>why <code>actionById</code> still returns <code>Action | undefined</code> after the
+    fix</em>, and whether <code>KeyInput</code>'s check for it is still needed; and
+    <em>why <code>Bindings</code> lives in the store at all</em>, given lesson 0005's rule that
+    a store is a subscription.</p>
+  </div>
+
+  <p class="srcline" style="margin-top:3rem">
+    <a href="../reference/input-path.html">Input cheat sheet</a> &middot;
+    <a href="0009-every-input-is-a-lifetime.html">&larr; 0009 Every input is a lifetime</a> &middot;
+    <a href="0011-build-keyboard-actions.html">0011 Build it &rarr;</a> &middot;
+    <a href="../GLOSSARY.md">Glossary</a>
+  </p>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

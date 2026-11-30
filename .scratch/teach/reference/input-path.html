@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Input Path Cheat Sheet</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+<style>
+  /* Reference pages are denser than lessons: two columns on paper, tighter type. */
+  .page { max-width: 54rem; padding-top: 2.5rem; }
+  .page > * { max-width: none; }
+  h1 { font-size: 1.8rem; }
+  h2 { font-size: 1.05rem; margin-top: 2rem; }
+  table { font-size: 0.8rem; margin: 0.8rem 0 1.4rem; }
+  td code, th code { font-size: 0.78rem; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 2.5rem; }
+  @media (max-width: 48rem) { .cols { grid-template-columns: 1fr; } }
+  .path { font-family: var(--mono); font-size: 0.74rem; line-height: 1.9; overflow-x: auto; }
+  .path b { color: var(--accent); font-weight: 400; }
+  .small { font-size: 0.85rem; }
+  @media print { body { font-size: 9pt; } .page { padding: 0; } }
+</style>
+</head>
+<body>
+<main class="page">
+
+  <p class="eyebrow">Reference &middot; Kriegsspiel</p>
+  <h1>The input path, on one page</h1>
+  <p class="standfirst">How a key or a mouse button becomes one <code>place</code> command,
+  and what each object in between lives for.</p>
+
+  <h2>Underneath: the browser (lessons 0012 and 0013)</h2>
+
+  <div class="cols">
+    <div>
+      <ul class="small">
+        <li><strong>An event is a change, not a state.</strong> &ldquo;Q went down.&rdquo; What is
+        held is the integral of changes, kept by you (<code>KeyState</code>), and wrong after
+        one missed keyup.</li>
+        <li><strong>Events arrive between frames,</strong> one job at a time, each run to
+        completion. Any number per frame, including none.</li>
+        <li><strong>Push or pull.</strong> Discrete input acts on the event (undo); continuous
+        input is read every frame (the fly camera). A hold is both.</li>
+        <li><strong>Target.</strong> Keys go to the focused element, else the body. Pointers go
+        to the element under them, or to the capture element.</li>
+      </ul>
+    </div>
+    <div>
+      <ul class="small">
+        <li><strong>Route.</strong> Down from the window to the target (capture, opt-in), then
+        back up (bubbling, the default). A listener on an ancestor hears everything inside
+        it.</li>
+        <li><strong>Default action</strong> after the route: scroll, press a focused button,
+        browser undo, open a dropped file. <code>preventDefault</code> cancels it and does not
+        stop the route; <code>stopPropagation</code> stops the route and not the default.</li>
+        <li><strong>Why window for keys:</strong> the canvas cannot take focus. <strong>Why canvas
+        for pointers:</strong> only presses that start on the scene.</li>
+        <li><strong>Focus varies:</strong> on a Mac the desktop app is WebKit, where buttons do
+        not take focus by default.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Interpretation: events become facts (lesson 0014)</h2>
+
+  <ul class="small">
+    <li><strong>An interpreter is memory plus a rule.</strong> No single event is a click, a drag
+    or a hold; each is a pattern over several events.</li>
+    <li><strong>Click or drag</strong> (<code>ToolInput</code>): Idle &rarr; Pressed on a left
+    press &rarr; Dragging once the pointer leaves a 4 px ring around the press point (a dead
+    zone), decided once. Release from Pressed is a click; from Dragging it ends the gesture.
+    Pointer lost: cancel.</li>
+    <li><strong>A held key</strong> (<code>KeyInput</code>): begun by the first keydown,
+    repeats ignored, ended by its keyup or a blur, advanced every frame. Push at the ends, pull
+    in between.</li>
+    <li><strong>What Shift means</strong> (<code>Keymap</code>): no memory, since every event
+    carries the modifier flags; but they vanish with the event, so meanings are read at each
+    event and kept in a <code>PressPoint</code>. <code>MoveDrag</code> reads the press; the
+    marquee and click selection read the release.</li>
+    <li><strong>Nothing above stage 4 sees a browser event.</strong> Tools, gestures and actions
+    are written in points, holds and meanings.</li>
+  </ul>
+
+  <h2>The path</h2>
+
+  <div class="path">
+    keydown / keyup / blur &rarr; <b>KeyInput</b> &rarr; Keymap.action &rarr; Action<br>
+    &nbsp;&nbsp;press: run(context) &rarr; send, done<br>
+    &nbsp;&nbsp;hold: hold(context) &rarr; <b>KeyHold</b> &rarr; update(dt) each frame &rarr; end()<br>
+    left button down / move / up / lost &rarr; <b>ToolInput</b> (one <b>Press</b>) &rarr; Tool<br>
+    &nbsp;&nbsp;no move past 4 px: click(context, press) &rarr; done<br>
+    &nbsp;&nbsp;moved past 4 px: begin(context, hit) &rarr; <b>Gesture</b> &rarr; move&hellip; &rarr; end() or cancel()<br>
+    KeyHold, MoveDrag &rarr; join() &rarr; <b>Manipulation</b> &rarr; last release &rarr; one place &rarr; PendingEdits + socket
+  </div>
+
+  <p class="small">Tools and actions reach the engine only through <code>EditorContext</code>.
+  <code>KeyState</code> is a separate key reader for the camera: it tracks held keys and acts
+  on none.</p>
+
+  <h2>Lifetimes: every input object lives as long as its physical input</h2>
+
+  <table>
+    <thead><tr><th>Object</th><th>Slot</th><th>Born</th><th>Ends (keeps)</th><th>Cancelled (discards)</th></tr></thead>
+    <tbody>
+      <tr><td><code>Press</code></td><td><code>ToolInput.press</code>, one</td>
+      <td>left <code>pointerdown</code></td><td><code>pointerup</code></td>
+      <td><code>pointercancel</code>, <code>lostpointercapture</code></td></tr>
+      <tr><td><code>Gesture</code></td><td>inside the <code>Press</code></td>
+      <td>past 4 px, tool says yes</td><td><code>end()</code></td><td><code>cancel()</code></td></tr>
+      <tr><td><code>KeyHold</code></td><td><code>KeyInput.held</code>, one per key code</td>
+      <td>first keydown, repeats ignored</td><td><code>keyup</code> same code, or <code>blur</code></td>
+      <td>never</td></tr>
+      <tr><td><code>Manipulation</code></td><td><code>KSEngine.manipulation</code>, one</td>
+      <td>first <code>manipulate()</code></td><td>last input releases: sends <code>place</code></td>
+      <td>any input cancels: all discarded</td></tr>
+    </tbody>
+  </table>
+
+  <div class="cols">
+    <div>
+      <h2>Guards: the browser does not balance pairs</h2>
+      <table class="breaks">
+        <tbody>
+          <tr><td>Release off the canvas</td><td><code>setPointerCapture</code> at the press. <code>ToolInput.ts:67</code></td></tr>
+          <tr><td>Browser takes the pointer</td><td>cancel on <code>pointercancel</code> / <code>lostpointercapture</code>. <code>:109</code></td></tr>
+          <tr><td>Every release also fires <code>lostpointercapture</code></td><td><code>onPointerUp</code> empties the slot itself. <code>:101</code></td></tr>
+          <tr><td>Focus lost, no keyup</td><td><code>blur</code> ends every hold. <code>KeyInput.ts:71</code></td></tr>
+          <tr><td>Auto-repeat keydowns</td><td>holds ignore <code>repeat</code>; press actions act on it. <code>:54</code></td></tr>
+          <tr><td>macOS: no keyup while Cmd is down</td><td><code>KeyState</code> clears on Cmd (<code>:63</code>). <code>KeyInput</code>: open, see lesson 0009 &sect;05</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h2>Rules worth saying aloud</h2>
+      <ul class="small">
+        <li><strong>End keeps, cancel discards.</strong> The last end sends one
+        <code>place</code>; any cancel throws away every input's part.</li>
+        <li><strong>Blur ends, pointer loss cancels.</strong> Deliberate: a cancel means the
+        press was never really yours.</li>
+        <li><strong>The tool is fixed at the press.</strong> Switching tools mid-drag does not
+        change who owns the drag.</li>
+        <li><strong>A tool is asked once.</strong> Declining at 4 px is final for that press.</li>
+        <li><strong><code>null</code> is &ldquo;not mine&rdquo;, <code>IGNORED</code> is
+        &ldquo;mine, do nothing&rdquo;.</strong> A press on a unit never becomes a marquee.</li>
+        <li><strong>State that lives in the gesture dies with it.</strong> Nothing to reset, so
+        nothing leaks into the next drag. (Nystrom: instantiated states.)</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div>
+      <h2>The keymap (lesson 0010)</h2>
+      <ul class="small">
+        <li><strong>Three vocabularies.</strong> <code>Chord</code> (shift, ctrl, alt, meta:
+        Keymap only), <code>Modifier</code> (extend, fast: what a held key means),
+        <code>ActionId</code> (what a press asks for). <code>Bindings</code> is the table
+        between them, plain data in the store.</li>
+        <li><strong>Actions match exactly</strong> (<code>Keymap.ts:53</code>): every chord held
+        iff listed. Otherwise Ctrl+Shift+Z also matches undo, which is listed first.</li>
+        <li><strong>Modifiers match as a subset</strong> (<code>:70</code>): a stray Ctrl does
+        not cancel <code>extend</code>.</li>
+        <li><strong>A hold ends by key alone</strong> (<code>KeyInput.ts:59</code>), whatever
+        modifiers are down: a strict end would strand it.</li>
+        <li><strong><code>code</code>, not <code>key</code>:</strong> right for keys chosen by
+        position (Q/E, WASD); on AZERTY, undo's <code>KeyZ</code> is the key labelled W.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Literal types (lesson 0010)</h2>
+      <table>
+        <tbody>
+          <tr><td><code>{ id: "a" }</code></td><td><code>string</code></td></tr>
+          <tr><td><code>{ id: "a" } satisfies T</code></td><td><code>string</code></td></tr>
+          <tr><td><code>const x: T = { id: "a" as const }</code></td><td><code>string</code> (annotation wins)</td></tr>
+          <tr><td><code>{ id: "a" } as const satisfies T</code></td><td><code>"a"</code></td></tr>
+          <tr><td><code>&lt;Id extends string&gt;(id: Id) =&gt; ({ id })</code></td><td><code>"a"</code></td></tr>
+          <tr><td><code>&lt;Id&gt;(id: Id) =&gt; ({ id })</code></td><td><code>string</code></td></tr>
+          <tr><td><code>"a" | string</code></td><td><code>string</code></td></tr>
+        </tbody>
+      </table>
+      <p class="small">A literal in an <em>expression</em> widens in a mutable place unless its
+      contextual type includes literals; a literal in a <em>type</em> never does. Inference keeps
+      a literal when the constraint includes a primitive. One <code>string</code> in a union
+      erases every literal beside it.</p>
+    </div>
+  </div>
+
+  <h2>Where things are</h2>
+
+  <table>
+    <tbody>
+      <tr><td><code>engine/actions/Action.ts</code></td><td><code>PressAction</code>, <code>HoldAction</code>, <code>KeyHold</code>, <code>ACTIONS</code></td></tr>
+      <tr><td><code>engine/actions/placement.ts</code></td><td>turn and resize hold actions; <code>ramp</code>: one step, pause, then continuous</td></tr>
+      <tr><td><code>engine/input/KeyInput.ts</code></td><td>runs bound keys; owns the hold slots</td></tr>
+      <tr><td><code>engine/input/Keymap.ts</code></td><td>keys to actions and modifiers; the only place that names a key</td></tr>
+      <tr><td><code>engine/tools/ToolInput.ts</code></td><td>left button to click or gesture; owns the press slot</td></tr>
+      <tr><td><code>engine/tools/Tool.ts</code>, <code>Gesture.ts</code></td><td><code>Tool</code>, <code>PressHit</code>, <code>TOOLS</code>; <code>Gesture</code>, <code>IGNORED</code></td></tr>
+      <tr><td><code>engine/tools/MoveDrag.ts</code></td><td><code>grabUnits</code> (who owns a press on a unit) and the drag itself</td></tr>
+      <tr><td><code>engine/Manipulation.ts</code></td><td>many inputs, one transform, one command</td></tr>
+      <tr><td><code>engine/EditorContext.ts</code></td><td>the one door from tools and actions into the engine</td></tr>
+    </tbody>
+  </table>
+
+  <p class="srcline">
+    <a href="../lessons/0012-what-arrives-and-when.html">Lesson 0012</a> &middot;
+    <a href="../lessons/0013-where-an-event-goes.html">Lesson 0013</a> &middot;
+    <a href="../lessons/0014-from-events-to-facts.html">Lesson 0014</a> &middot;
+    <a href="../lessons/0009-every-input-is-a-lifetime.html">Lesson 0009</a> &middot;
+    <a href="../lessons/0010-meaning-not-keys.html">Lesson 0010</a> &middot;
+    <a href="network-model.html">Network cheat sheet</a> &middot;
+    <a href="https://gameprogrammingpatterns.com/state.html">Nystrom: State</a>
+  </p>
+
+</main>
+</body>
+</html>

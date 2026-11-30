@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From Events to Facts</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+<link rel="stylesheet" href="../assets/quiz.css">
+</head>
+<body>
+<main class="page">
+
+  <p class="eyebrow">Lesson 0014 &middot; Input from the ground up &middot; 3 of 4</p>
+  <h1>From events to facts</h1>
+  <p class="standfirst">An event says one thing changed. A click, a drag, a key being held: none
+  of these is an event. Each is a pattern spread over several events in time, and something has
+  to watch the stream and decide. That something is stage 4, interpretation, and this app has
+  three of them.</p>
+
+  <h2><span class="n">00</span>First, from memory</h2>
+
+  <ol class="quiz" data-label="Warm-up">
+    <li class="q" data-answer="2">
+      <p class="prompt">Why does <code>KeyInput</code> listen on the window and not on the
+      canvas?</p>
+      <ul class="options">
+        <li>The window receives events a frame earlier</li>
+        <li>The canvas can never have focus, so gets no keys</li>
+        <li>React owns every listener on the canvas</li>
+        <li>Pointer and key listeners cannot share one</li>
+      </ul>
+      <p class="why">Key events are aimed at the focused element, and the canvas cannot be
+      focused. Every key bubbles up to the window, so that is where to listen.</p>
+    </li>
+    <li class="q" data-answer="4">
+      <p class="prompt">A listener calls <code>preventDefault()</code>. The event&hellip;</p>
+      <ul class="options">
+        <li>stops travelling, and its default is kept</li>
+        <li>stops travelling, and its default is lost</li>
+        <li>is sent again to the window's listeners</li>
+        <li>keeps travelling; only the default is lost</li>
+      </ul>
+      <p class="why">Two independent switches: <code>preventDefault</code> cancels the default
+      action, <code>stopPropagation</code> stops the route.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">01</span>What interpretation adds: memory and a rule</h2>
+
+  <p>Take a click. The <code>pointerdown</code> cannot tell you it is a click, because you do
+  not yet know whether the pointer will move. The <code>pointerup</code> cannot tell you either,
+  on its own. You can only say &ldquo;that was a click&rdquo; if you <strong>remember</strong>
+  the press and have a <strong>rule</strong> for deciding: it came back up without moving
+  further than a few pixels.</p>
+
+  <p class="with-note">So every interpreter is the same two things: some memory of what has
+  happened so far, and a rule for when it has seen enough to conclude something. If you have
+  written or read a lexer, it is that: characters in, tokens out, with a little state machine in
+  between. Here events are the characters and facts are the tokens.</p>
+  <p class="note">Graphics has its own version in a gamepad stick's dead zone: small
+  displacements are ignored so that noise is not read as intent. The click rule is a dead zone
+  around the press point.</p>
+
+  <p>This app has three interpreters. Two need memory. One does not, and section 05 says why it
+  can get away with that.</p>
+
+  <h2><span class="n">02</span>Try it</h2>
+
+  <p>The pad below logs every event it receives on the left, and only the facts it concludes on
+  the right. It is a small copy of the app's interpreters, written for this page. Click the pad
+  first: keys only reach it while it has focus, which is lesson 0013 in action.</p>
+
+  <div class="event-lab wide" data-slop="4"></div>
+
+  <ol class="steps">
+    <li><strong>Click once.</strong> A few events, one fact. Notice the
+    <code>lostpointercapture</code> after the <code>pointerup</code>, and that it produces no
+    fact: the press was already over.</li>
+    <li><strong>Drag.</strong> Dozens of moves on the left; on the right, one fact when you
+    leave the ring and one when you let go.</li>
+    <li><strong>Move the slop.</strong> Set it to 0 and try to click without the pointer moving
+    at all. Set it to 24 and try a short drag. Raising the slop makes sloppy clicks still count
+    as clicks, at the cost of short drags counting as clicks too.</li>
+    <li><strong>Hold <kbd>E</kbd> for two seconds.</strong> One keydown, then a stream of
+    repeats if your system repeats that key, then one keyup. One fact, with the duration. (On a
+    Mac, letter keys may not repeat at all if the accent popup is enabled. That changes the left
+    column, not the right, which is the point.)</li>
+    <li><strong>Shift-drag, letting go of Shift halfway.</strong> The fact reports what Shift
+    meant at the press and at the release, and they differ.</li>
+    <li><strong>Hold <kbd>E</kbd> and press <kbd>Tab</kbd>.</strong> Focus leaves the pad, and
+    the hold ends by blur.</li>
+    <li class="hot"><strong>On a Mac: hold <kbd>E</kbd>, press Cmd, release <kbd>E</kbd>,
+    release Cmd.</strong> Does <code>keyup KeyE</code> ever appear? If the status line keeps
+    counting with nothing held, you have just seen lesson 0009's prediction. Use
+    <kbd>E</kbd>, not <kbd>Q</kbd>: Cmd+Q quits the browser.</li>
+  </ol>
+
+  <h2><span class="n">03</span>Interpreter one: click or drag</h2>
+
+  <p><code>ToolInput</code> turns the left button's events into a click or a drag. Its memory
+  is one <code>Press</code>; its states are the ones you just watched.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 210" role="img" aria-label="State machine with three states, idle, pressed and dragging. Pointerdown moves idle to pressed. Moving past 4 pixels moves pressed to dragging. Pointerup returns to idle, as a click from pressed or as the end of a drag from dragging. Losing the pointer returns to idle with a cancel.">
+      <defs>
+        <marker id="sa" viewBox="0 0 6 6" refX="6" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path class="darrow" d="M0,0 L6,3 L0,6 z"/></marker>
+        <marker id="sh" viewBox="0 0 6 6" refX="6" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path class="darrow-hot" d="M0,0 L6,3 L0,6 z"/></marker>
+      </defs>
+
+      <path class="ddash" d="M570,80 C570,24 70,24 70,79" marker-end="url(#sa)"/>
+      <text class="dlabel" x="236" y="34">pointer lost: gesture.cancel()</text>
+
+      <rect class="dbox" x="10" y="80" width="120" height="44"/>
+      <text class="dtitle" x="20" y="99">Idle</text>
+      <text class="dlabel" x="20" y="115">press is null</text>
+
+      <rect class="dfill" x="260" y="80" width="120" height="44"/>
+      <text class="dtitle" x="270" y="99">Pressed</text>
+      <text class="dlabel" x="270" y="115">a Press, no drag</text>
+
+      <rect class="dfill" x="510" y="80" width="120" height="44"/>
+      <text class="dtitle" x="520" y="99">Dragging</text>
+      <text class="dlabel" x="520" y="115">maybe a Gesture</text>
+
+      <line class="dline" x1="130" y1="96" x2="259" y2="96" marker-end="url(#sa)"/>
+      <text class="dlabel" x="140" y="66">pointerdown,</text>
+      <text class="dlabel" x="140" y="78">left button</text>
+
+      <line class="dhot" x1="380" y1="96" x2="509" y2="96" marker-end="url(#sh)"/>
+      <text class="dlabel" x="390" y="66">moved past 4 px:</text>
+      <text class="dlabel" x="390" y="78">tool.begin(), once</text>
+
+      <path class="dline" d="M320,124 C320,156 90,156 90,125" marker-end="url(#sa)"/>
+      <text class="dlabel" x="150" y="166">pointerup: tool.click()</text>
+
+      <path class="dhot" d="M570,124 C570,200 50,200 50,125" marker-end="url(#sh)"/>
+      <text class="dlabel" x="250" y="204">pointerup: gesture.end()</text>
+    </svg>
+    <figcaption>The press is lost from either state with a cancel, since nothing more will
+    come for it. A tool may decline the drag, in which case the press carries on with no gesture
+    and ends with nothing.</figcaption>
+  </figure>
+
+  <p>The rule lives in one place, the move handler:</p>
+
+<pre><code>if (!press.dragging) {
+  const moved = Math.hypot(
+    event.clientX - press.start.x,
+    event.clientY - press.start.y,
+  );
+  if (moved &lt;= <span class="k">CLICK_SLOP</span>) return;   <span class="c">// inside the dead zone</span>
+  press.dragging = true;
+  press.gesture = press.tool?.begin?.(this.context, press.start) ?? null;
+}
+press.gesture?.move(screenPointOf(event));</code></pre>
+  <p class="srcline">client/src/engine/tools/ToolInput.ts:82&ndash;93 (comment lines omitted)</p>
+
+  <p>Three things to notice. The distance is measured from where the press <em>started</em>,
+  so it is a ring around the press point, the one you saw in the lab. The decision is made
+  once: after <code>dragging</code> is set, the rule never runs again for this press. And the
+  tool is handed <code>press.start</code>, what was under the pointer when the button went down,
+  not where the pointer is now.</p>
+
+  <h2><span class="n">04</span>Interpreter two: a held key</h2>
+
+  <p><code>KeyInput</code> turns a key's events into a hold with a beginning, a duration and an
+  end. Its memory is a map from key code to the hold that key started. The rules:</p>
+
+  <table>
+    <thead><tr><th>Event</th><th>Rule</th></tr></thead>
+    <tbody>
+      <tr><td>first <code>keydown</code></td><td>a hold begins</td></tr>
+      <tr><td><code>keydown</code> with <code>repeat</code></td><td>ignored: the key was already
+      down</td></tr>
+      <tr><td><code>keyup</code></td><td>the hold for that code ends, whatever modifiers are down
+      by then</td></tr>
+      <tr><td><code>blur</code></td><td>every hold ends, because no keyup will come</td></tr>
+      <tr><td>each frame</td><td><code>update(dt)</code> on every hold</td></tr>
+    </tbody>
+  </table>
+
+  <p class="with-note">The last row is the interesting one. Keys arrive by push, as events; a
+  turn has to advance every frame, by pull. The hold is the bridge between them: started and
+  ended by events, advanced by the frame loop (<code>KriegsspielEngine.ts:185</code>). Lesson
+  0009 covered the endings in detail; this is the same object seen from below.</p>
+  <p class="note">On your branch <code>KeyInput</code> is empty. This is what task 8 of lesson
+  0011 asks you to build, and you can now see what it interprets.</p>
+
+  <h2><span class="n">05</span>Interpreter three: what Shift means</h2>
+
+  <p><code>Keymap</code> turns modifier keys into meanings: Shift held means <em>extend</em>
+  (add to the selection) and <em>fast</em> (move the camera faster). Unlike the other two, it
+  keeps no memory at all:</p>
+
+<pre><code>holds(modifier: Modifier, state: ChordState): boolean {
+  const chords = this.bindings.modifiers[modifier];
+  return chords.length &gt; 0 &amp;&amp; chords.every((chord) =&gt; IS_HELD[chord](state));
+}
+
+press(event: PointerEvent): PressPoint {
+  return { ...screenPointOf(event), <span class="k">mods: this.active(event)</span> };
+}</code></pre>
+  <p class="srcline">client/src/engine/input/Keymap.ts:36&ndash;39 and 54&ndash;56 on your branch</p>
+
+  <p>It can be stateless because every event carries the four modifier flags, lesson 0012's
+  snapshot. The answer to &ldquo;is Shift down?&rdquo; is already on the event; there is
+  nothing to remember.</p>
+
+  <p class="with-note">But that snapshot exists only while the event does. That is why
+  <code>ToolInput</code> calls <code>keymap.press(event)</code> at each event and keeps the
+  result as a <code>PressPoint</code>: what the keys meant <em>at that moment</em>, stored as
+  data, readable after the event is gone. A drag gets two readings, one at the press and one at
+  the release, and each tool says in its comments which it uses:</p>
+  <p class="note">This is the piece of the keymap lesson 0010 left out, and the reason Shift
+  meant two different things in step 5 of the lab.</p>
+
+  <table>
+    <thead><tr><th>Who</th><th>Reads Shift at</th><th>Because</th></tr></thead>
+    <tbody>
+      <tr><td><code>MoveDrag</code></td><td>the press</td><td>&ldquo;since the key may be
+      released during the drag&rdquo; (<code>MoveDrag.ts:13</code>)</td></tr>
+      <tr><td><code>MarqueeGesture</code></td><td>the release</td><td>&ldquo;so the choice can
+      be made while the box is being drawn&rdquo; (<code>MarqueeGesture.ts:7</code>)</td></tr>
+      <tr><td>click selection</td><td>the release</td><td>a click's press and release are
+      moments apart (<code>select.ts:9</code>)</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="n">06</span>What stage 5 receives</h2>
+
+  <p>The point of interpretation is what it hides. Nothing above it ever sees a browser
+  event:</p>
+
+  <table>
+    <thead><tr><th>Stage 5 code</th><th>Is handed</th></tr></thead>
+    <tbody>
+      <tr><td>a tool's <code>click</code></td><td>a <code>PressPoint</code>: where, and what the
+      modifiers meant</td></tr>
+      <tr><td>a tool's <code>begin</code></td><td>a <code>PressHit</code>: the same, plus the unit
+      and table point under the press</td></tr>
+      <tr><td>a <code>Gesture</code></td><td><code>move(ScreenPoint)</code>, then
+      <code>end(PressPoint)</code> or <code>cancel()</code></td></tr>
+      <tr><td>a hold action</td><td>a <code>context</code>; then <code>update(dt)</code> and
+      <code>end()</code> on the hold it returns</td></tr>
+    </tbody>
+  </table>
+
+  <p class="with-note">Checked by search: no tool, gesture or action mentions
+  <code>PointerEvent</code> or <code>KeyboardEvent</code>. So supporting touch would be a
+  change to <code>ToolInput</code> alone, and rebinding a modifier a change to data. Every
+  tool is written in facts.</p>
+  <p class="note">Among the engine's editing code, only <code>ToolInput</code>,
+  <code>Keymap</code>, <code>coords.ts</code> and <code>textInput.ts</code> touch raw events, plus
+  <code>KeyInput</code> on <code>main</code>.</p>
+
+  <h2><span class="n">07</span>Check yourself</h2>
+
+  <ol class="quiz" data-label="Check">
+    <li class="q" data-answer="3">
+      <p class="prompt">Why can no single event tell a click from a drag?</p>
+      <ul class="options">
+        <li>Pointer events carry no position data</li>
+        <li>Clicks and drags use different buttons</li>
+        <li>It needs what happened since the press</li>
+        <li>The browser sends clicks only on release</li>
+      </ul>
+      <p class="why">A click is a pattern across events: a press, little movement, a release.
+      Seeing a pattern needs memory.</p>
+    </li>
+    <li class="q" data-answer="1">
+      <p class="prompt">Raising <code>CLICK_SLOP</code> from 4 to 24 pixels mainly means&hellip;</p>
+      <ul class="options">
+        <li>short drags now count as clicks instead</li>
+        <li>clicks now need a second confirming press</li>
+        <li>drags now begin before the button is down</li>
+        <li>pointer events now arrive less frequently</li>
+      </ul>
+      <p class="why">A wider dead zone forgives shaky clicks and swallows short drags. 4 px is
+      the trade this app chose.</p>
+    </li>
+    <li class="q" data-answer="4">
+      <p class="prompt"><code>Keymap</code> keeps no state about modifier keys. Why can it get
+      away with that?</p>
+      <ul class="options">
+        <li>Modifier keys never send keydown events</li>
+        <li>The store remembers the modifiers for it</li>
+        <li>Shift is only read when the app starts</li>
+        <li>Every event carries the four modifier flags</li>
+      </ul>
+      <p class="why">The answer is on the event itself. The catch is that it is gone with the
+      event, so it has to be read then, which is what a <code>PressPoint</code> keeps.</p>
+    </li>
+    <li class="q" data-answer="2">
+      <p class="prompt">You Shift-drag an unselected unit, letting go of Shift halfway. Which
+      reading decides whether it is added to the selection?</p>
+      <ul class="options">
+        <li>The release, since the last state wins</li>
+        <li>The press, since MoveDrag reads it there</li>
+        <li>Both, and they must agree or nothing moves</li>
+        <li>Neither, since modifiers do not affect drags</li>
+      </ul>
+      <p class="why"><code>MoveDrag</code> decides what to move when the drag begins, from the
+      press, because the key may be gone by the release.</p>
+    </li>
+    <li class="q" data-answer="3">
+      <p class="prompt">Which of these is ever handed a raw <code>PointerEvent</code>?</p>
+      <ul class="options">
+        <li><code>MoveDrag</code></li>
+        <li><code>selectTool</code></li>
+        <li><code>ToolInput</code></li>
+        <li><code>MarqueeGesture</code></li>
+      </ul>
+      <p class="why"><code>ToolInput</code> is the interpreter; everything it feeds is handed
+      facts.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">08</span>Say it aloud</h2>
+
+  <p><strong>Describe the click-or-drag interpreter as a state machine: its states, the events
+  that move it between them, and what it hands upward at each step. Then say why
+  <code>Keymap</code> needs no state, and what it costs.</strong></p>
+
+  <details class="hint">
+    <summary>One way to say it</summary>
+    <p>&ldquo;It starts idle. A left-button press moves it to pressed, remembering where the
+    press was and what was under it. If the pointer leaves a 4-pixel ring around that point, it
+    becomes a drag, and the tool is asked once whether to begin a gesture. A release from pressed
+    is a click; from dragging it ends the gesture. Losing the pointer from either cancels. Above
+    it, tools only ever see points and facts. <code>Keymap</code> needs no state because every
+    event carries the modifier flags, but they vanish with the event, so meanings are read at
+    each event and kept as data in a <code>PressPoint</code>.&rdquo;</p>
+  </details>
+
+  <h2><span class="n">09</span>Read this next</h2>
+
+  <p><a href="https://gameprogrammingpatterns.com/state.html">Robert Nystrom, <em>Game
+  Programming Patterns</em>: State</a>, the first two sections only, &ldquo;We've All Been
+  There&rdquo; and &ldquo;Finite State Machines to the Rescue&rdquo;. You met this chapter in
+  lesson 0009 from the top down. Read those two sections again now: his heroine's jump and duck
+  are an interpreter over button events, exactly like section 03, and his diagram is the same
+  shape as the one above.</p>
+
+  <h2 id="next"><span class="n">10</span>Next</h2>
+
+  <div class="nextup">
+    <p><strong>0015, from facts to an edit.</strong> Stages 5 and 6, the last climb. A fact
+    like &ldquo;a drag began on unit 7&rdquo; becomes a meaning (move the selection), which
+    becomes an edit: drawn at once, sent as one <code>place</code> command when the last input
+    lets go. After that, the task list in 0011 has every layer under it.</p>
+  </div>
+
+  <div class="ask">
+    <p><strong>Ask me.</strong> What the lab showed you that you did not expect, especially in
+    step 7. And anything in the state diagram that does not match what you saw.</p>
+  </div>
+
+  <p class="srcline" style="margin-top:3rem">
+    <a href="../reference/input-path.html">Input cheat sheet</a> &middot;
+    <a href="0013-where-an-event-goes.html">&larr; 0013 Where an event goes</a> &middot;
+    <a href="../GLOSSARY.md">Glossary</a>
+  </p>
+
+</main>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/event-lab.js"></script>
+</body>
+</html>
