@@ -10,12 +10,13 @@
 
 .quiz .q:last-of-type { border-bottom: 1px solid var(--rule); }
 
+/* Not flex: inline code in a prompt must flow with its sentence, not become a column. */
 .quiz .prompt {
   margin: 0 0 0.9rem;
   font-weight: 600;
   font-size: 1rem;
-  display: flex;
-  gap: 0.7rem;
+  position: relative;
+  padding-left: 1.35rem;
 }
 
 .quiz .prompt::before {
@@ -24,8 +25,9 @@
   font-size: 0.72rem;
   color: var(--accent);
   font-weight: 400;
-  padding-top: 0.3rem;
-  flex: none;
+  position: absolute;
+  left: 0;
+  top: 0.3rem;
 }
 
 .quiz .options {

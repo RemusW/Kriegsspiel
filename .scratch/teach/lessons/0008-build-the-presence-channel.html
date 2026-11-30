@@ -283,11 +283,21 @@ presence: watch::Sender&lt;HashMap&lt;UmpireId, Vec&lt;Placement&gt;&gt;&gt;,</c
     so <code>changed()</code> will not fire for the state that existed when you subscribed.
     Without an explicit first send, a client joining mid-drag sees nothing held until
     somebody moves.</p>
-    <p><strong>Two.</strong> The borrow is a read guard on the channel's internal lock, and it
-    would live to the end of the statement &mdash; across the socket write. Build the message
-    in a statement of its own so the guard drops, then await. The same discipline as
+    <p><strong>Two.</strong> The borrow is a read guard on the channel's internal lock, and as
+    a temporary it lives to the end of the statement &mdash; across the socket write. Rust
+    will not let you write it: <code>watch::Ref</code> is not <code>Send</code>, a future
+    holding one across an <code>.await</code> is not <code>Send</code> either, and axum's
+    <code>on_upgrade</code> requires one that is. The error is &ldquo;future cannot be sent
+    between threads safely&rdquo;, pointing at the <code>.await</code>. Build the message in a
+    statement of its own so the guard drops, then await. The same discipline as
     <code>send_view</code> releasing the document lock before sending, and for the same
-    reason: a slow client must never hold a lock.</p>
+    reason: a slow client must never hold a lock. The difference is who enforces it.
+    <code>tokio::sync::RwLock</code>'s guard <em>is</em> <code>Send</code>, so nothing but
+    the code's structure keeps <code>send_view</code> right; here the compiler does it for
+    you.</p>
+    <p class="note">Corrected 2026-11-24. This answer first said the one-expression version
+    would hold the lock while a slow client was written to. It does not compile at all;
+    checked by building it.</p>
     <p><strong>Three.</strong> Nothing bad, and that is the whole argument. The channel holds
     one value, so a client that is not keeping up misses intermediate states and reads the
     latest when it arrives. No per-connection queue, no unbounded memory, no backpressure.
@@ -374,6 +384,7 @@ presence: watch::Sender&lt;HashMap&lt;UmpireId, Vec&lt;Placement&gt;&gt;&gt;,</c
   <p class="srcline" style="margin-top:3rem">
     <a href="../reference/network-model.html">Cheat sheet</a> &middot;
     <a href="0007-the-shape-of-presence.html">&larr; 0007 The shape of presence</a> &middot;
+    <a href="0009-every-input-is-a-lifetime.html">0009 Every input is a lifetime &rarr;</a> &middot;
     <a href="../GLOSSARY.md">Glossary</a>
   </p>
 

@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build Keyboard Actions</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+<link rel="stylesheet" href="../assets/quiz.css">
+</head>
+<body>
+<main class="page">
+
+  <p class="eyebrow">Lesson 0011 &middot; The first hop: input &middot; Build it</p>
+  <h1>Keyboard actions, from scratch</h1>
+  <p class="standfirst">You rebuild the keyboard half of the input system yourself, in the order
+  the design was discovered: hard-wired first, then each structure at the moment a problem asks
+  for it. The app runs after every task. Type checking comes last, and in its simplest form
+  first.</p>
+
+  <h2><span class="n">00</span>First, from memory</h2>
+
+  <ol class="quiz" data-label="Warm-up">
+    <li class="q" data-answer="3">
+      <p class="prompt">Unity's documentation says polling suits which kind of input best?</p>
+      <ul class="options">
+        <li>Input aimed at many different objects</li>
+        <li>Input that arrives only occasionally</li>
+        <li>Input that continuously drives something</li>
+        <li>Input that must never be missed at all</li>
+      </ul>
+      <p class="why">Continuous input. That is why your camera polls (<code>KeyState</code>)
+      while edits are pushed (<code>KeyInput</code>), and it is why a hold action, which you
+      build in stage C, is pushed at its start and end but polled every frame in between.</p>
+    </li>
+    <li class="q" data-answer="2">
+      <p class="prompt">What does a command table give you that an event bus does not?</p>
+      <ul class="options">
+        <li>Keys can be rebound while running</li>
+        <li>Each key has exactly one owner</li>
+        <li>Actions can run with no key at all</li>
+        <li>Handlers always run in a fixed order</li>
+      </ul>
+      <p class="why">One owner per key. On a bus, two subscribers can both act on one key and
+      nothing warns you. The repo states the rule outright: a binding &ldquo;cannot be claimed
+      twice&rdquo;.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">01</span>How this works</h2>
+
+  <p>You are on the branch <code>learn/keyboard-actions</code>. Its one commit removes the
+  keyboard actions and nothing else.</p>
+
+  <table>
+    <thead><tr><th>Gone, yours to build</th><th>Still there, yours to use</th></tr></thead>
+    <tbody>
+      <tr><td><code>engine/actions/</code>: the whole folder</td>
+      <td><code>EditorContext</code>: <code>send</code>, <code>readOnly</code>,
+      <code>manipulate</code></td></tr>
+      <tr><td><code>Keymap</code>'s action half: key bindings and matching</td>
+      <td><code>Keymap</code>'s modifier half, which the tools and camera use</td></tr>
+      <tr><td><code>KeyInput</code>'s body: it is an empty shell</td>
+      <td><code>Manipulation</code>: <code>join</code>, <code>set</code>,
+      <code>release</code></td></tr>
+      <tr><td></td><td><code>belongsToControl</code> in <code>input/textInput.ts</code></td></tr>
+    </tbody>
+  </table>
+
+  <p class="with-note"><strong>The loop.</strong> <code>npm run tauri dev</code>, host a game,
+  spawn a few units, select some. Each task's <em>Check</em> says what to try. Run
+  <code>npm run typecheck</code> before you move on. Commit after each task, so you can diff
+  your own progress.</p>
+  <p class="note"><strong>The answer is on <code>main</code>.</strong> Look only after a task
+  works, to compare, never before. The last task is that comparison.</p>
+
+  <p>Each task has four parts: <span class="k-label">Why now</span> the problem that calls for
+  it, <span class="k-label">Build</span>, <span class="k-label">Check</span>, and
+  <span class="k-label">Say why</span>: a question to answer out loud before ticking the box.
+  Hints are folded; open them only when stuck.</p>
+
+  <h2><span class="n">02</span>Stage A: hard-wired</h2>
+
+  <ol class="tasks" data-key="0011-a">
+    <li class="task" data-id="orient">
+      <h3 class="task-title">Get your bearings</h3>
+      <p><span class="k-label">Build</span>Nothing yet. Run the app on this branch.</p>
+      <p><span class="k-label">Check</span>Dragging, the marquee and the camera all work.
+      Ctrl+Z, <kbd>Q</kbd>, <kbd>E</kbd>, <kbd>=</kbd>, <kbd>-</kbd>, <kbd>,</kbd> and
+      <kbd>.</kbd> do nothing. The timeline's buttons still work, because they send their
+      commands themselves.</p>
+      <p>Then read three things: <code>input/KeyInput.ts</code> (the shell);
+      <code>EditorContext.ts</code> (everything an action may call); and
+      <code>Manipulation.ts:34&ndash;63</code> (<code>ManipulationInput</code>). Find where the
+      engine creates <code>KeyInput</code> and where it calls <code>update</code>
+      (<code>KriegsspielEngine.ts:117</code> and <code>:185</code>).</p>
+      <p><span class="k-label">Say why</span>Which half of <code>Keymap</code> survived, and
+      which two classes still call it?</p>
+    </li>
+
+    <li class="task" data-id="hard-wire-undo">
+      <h3 class="task-title">Hard-wire undo</h3>
+      <p><span class="k-label">Why now</span>Start with the simplest thing that works, so every
+      structure you add later has a reason you have felt.</p>
+      <p><span class="k-label">Build</span>In <code>KeyInput</code>, listen for
+      <code>keydown</code> on <code>window</code> in the constructor, and stop listening in
+      <code>dispose</code>. On Ctrl+Z, send <code>{ type: "undo" }</code> through the context,
+      and call <code>event.preventDefault()</code> so the browser's own undo does not also
+      run.</p>
+      <p><span class="k-label">Check</span>Move a unit, press Ctrl+Z: it goes back. Then an
+      experiment: comment out the line in <code>dispose</code>, reload, move one unit twice and
+      press Ctrl+Z <em>once</em>. Predict before you try. Then restore the line.</p>
+      <details class="hint">
+        <summary>What the experiment shows</summary>
+        <p>Both moves are undone. <code>main.tsx</code> renders inside
+        <code>&lt;React.StrictMode&gt;</code>, and in development &ldquo;React will run one extra
+        development-only setup+cleanup cycle before the first real setup&rdquo;
+        (<a href="https://react.dev/reference/react/useEffect">react.dev</a>). So the engine is
+        created, disposed and created again. A listener the first one never removed is still
+        attached, and it sends a second undo. React calls this a stress test that &ldquo;ensures
+        that your cleanup logic &lsquo;mirrors&rsquo; your setup logic&rdquo;; you just watched
+        it catch a missing mirror.</p>
+      </details>
+      <details class="hint">
+        <summary>Hint: <code>this</code> and removal</summary>
+        <p>Write the handler as an arrow-function property, <code>private onKeyDown = (event:
+        KeyboardEvent) =&gt; { &hellip; }</code>, and pass that same property to both
+        <code>addEventListener</code> and <code>removeEventListener</code>. A plain method loses
+        <code>this</code> when the browser calls it, and <code>.bind(this)</code> makes a new
+        function each time, which removal cannot match.</p>
+      </details>
+      <p><span class="k-label">Say why</span>Why must removal be given the very same function
+      object that was added?</p>
+    </li>
+
+    <li class="task" data-id="hard-wire-more">
+      <h3 class="task-title">More keys, still hard-wired</h3>
+      <p><span class="k-label">Build</span>Add redo on Ctrl+Shift+Z, and turn stepping:
+      <kbd>,</kbd> sends <code>{ type: "stepTurn", forward: false }</code> and <kbd>.</kbd>
+      sends <code>forward: true</code>. Undo and redo should do nothing while a recorded turn is
+      on screen: ask <code>context.readOnly()</code>. The server would refuse them anyway, but
+      the client offers nothing it knows would be refused.</p>
+      <p><span class="k-label">Check</span>Before changing your undo test from task 2, press
+      Ctrl+Shift+Z. Does it undo or redo? Fix it. Then record two turns on the timeline and step
+      through them with <kbd>,</kbd> and <kbd>.</kbd>.</p>
+      <p><span class="k-label">Say why</span>List every line you would edit to move undo to
+      <kbd>U</kbd>, or to let a settings menu do it. That list is the problem stage B
+      solves.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">03</span>Stage B: commands and the table</h2>
+
+  <ol class="tasks" data-key="0011-b">
+    <li class="task" data-id="actions-as-objects">
+      <h3 class="task-title">Actions as objects</h3>
+      <p><span class="k-label">Why now</span>Which key and what it does are tangled in one
+      function. Pull the &ldquo;what it does&rdquo; out first.</p>
+      <p><span class="k-label">Build</span>Create <code>engine/actions/Action.ts</code> with
+      an interface <code>PressAction</code>: an <code>id</code>, a <code>label</code> for a
+      future keybinding menu, and <code>run(context: EditorContext)</code>. Write each action as
+      a plain object annotated with it, <code>export const undoAction: PressAction = { &hellip;
+      }</code>: undo and redo in <code>actions/history.ts</code>; previous turn, next turn,
+      record turn and restore turn in <code>actions/turns.ts</code>. Record and restore get no
+      key yet, but exist so one could be bound. Your hard-wired tests now call
+      <code>undoAction.run(this.context)</code> and so on.</p>
+      <p><span class="k-label">Check</span>Everything from stage A still works.</p>
+      <p><span class="k-label">Say why</span>An action holds nothing that changes, and there is
+      one of each, so it is a plain object rather than a class. What does <code>run</code>
+      receive as a parameter that a class would have stored in a field, and what would storing
+      it cost?</p>
+    </li>
+
+    <li class="task" data-id="the-table">
+      <h3 class="task-title">Keys as data</h3>
+      <p><span class="k-label">Why now</span><code>KeyInput</code> still names every key, so
+      rebinding means editing code.</p>
+      <p><span class="k-label">Build</span></p>
+      <ul>
+        <li>In <code>Keymap.ts</code>: a <code>KeyBinding</code> is a <code>code</code> (a
+        <code>KeyboardEvent.code</code>, such as <code>"KeyZ"</code>) and the
+        <code>chords</code> held with it. Add <code>actions: Record&lt;string,
+        KeyBinding[]&gt;</code> to <code>Bindings</code>, and fill it in
+        <code>DEFAULT_BINDINGS</code> from the table below, undo before redo.</li>
+        <li>In <code>Action.ts</code>: an <code>ACTIONS</code> list of every action, and
+        <code>actionById(id)</code>.</li>
+        <li>A <code>Keymap</code> method that takes a keyboard event and returns the id of the
+        first action whose binding matches, or <code>null</code>. Write the match the obvious
+        way: same code, and every chord the binding lists is held.</li>
+        <li><code>KeyInput</code> now names no key: ask the keymap for an id, look the action
+        up, run it.</li>
+      </ul>
+      <table>
+        <thead><tr><th>Action</th><th>Default</th><th>Action</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td><code>undo</code></td><td><code>KeyZ</code> + ctrl</td>
+          <td><code>previousTurn</code></td><td><code>Comma</code></td></tr>
+          <tr><td><code>redo</code></td><td><code>KeyZ</code> + ctrl, shift</td>
+          <td><code>nextTurn</code></td><td><code>Period</code></td></tr>
+          <tr><td><code>recordTurn</code></td><td>none</td>
+          <td><code>restoreTurn</code></td><td>none</td></tr>
+        </tbody>
+      </table>
+      <p><span class="k-label">Check</span>Predict Ctrl+Shift+Z before you press it, then
+      press it. Separately, rebind undo to <code>KeyU</code> in <code>DEFAULT_BINDINGS</code>: it
+      works without touching <code>KeyInput</code>. Put it back.</p>
+      <details class="hint">
+        <summary>Hint: why the prediction comes out as it does</summary>
+        <p><code>Object.keys</code> returns keys in the order they were added, so the table's
+        order is the matching order. Undo comes first, and every chord undo lists (ctrl) is held
+        during Ctrl+Shift+Z.</p>
+      </details>
+      <p><span class="k-label">Say why</span>Name the one file that now knows which key does
+      what. What is a settings menu's whole job?</p>
+    </li>
+
+    <li class="task" data-id="exact-match">
+      <h3 class="task-title">Match exactly</h3>
+      <p><span class="k-label">Why now</span>The obvious match ran undo on Ctrl+Shift+Z, so
+      redo can never run.</p>
+      <p><span class="k-label">Build</span>A binding matches only when each of the four chords
+      (<code>CHORDS</code> in <code>Modifier.ts</code>) is held exactly when the binding lists
+      it: listed and held, or unlisted and not held.</p>
+      <p><span class="k-label">Check</span>Redo works. Shift+<kbd>,</kbd> no longer steps
+      turns. Shift-click still adds to the selection, because that is
+      <code>Keymap.holds</code>, which you have not touched.</p>
+      <p><span class="k-label">Say why</span>Why should <code>holds</code> stay a looser test,
+      where a stray Ctrl does not cancel Shift's <code>extend</code>?</p>
+    </li>
+
+    <li class="task" data-id="leave-controls">
+      <h3 class="task-title">Leave other controls' keys alone</h3>
+      <p><span class="k-label">Why now</span>You listen on the whole window, so you also hear
+      keys meant for a focused button or a text field.</p>
+      <p><span class="k-label">Build</span>First thing in your handler: return if
+      <code>belongsToControl(event)</code>. Call <code>preventDefault</code> only once an action
+      has matched, never for every key.</p>
+      <p><span class="k-label">Check</span>Record a turn, then temporarily bind
+      <code>previousTurn</code> to <code>Enter</code>. Press <kbd>Tab</kbd> until a toolbar
+      button shows a focus outline, then press <kbd>Enter</kbd>: the button should work, and the
+      view should stay on the live board. Comment
+      out the <code>belongsToControl</code> line and try again. Restore both. (The game screen
+      has no text field today; the file buttons use a hidden file picker.)</p>
+      <p><span class="k-label">Note</span>Do this check in Chrome, not the desktop app:
+      <code>npm run server</code> and <code>npm run dev</code>, open
+      <code>localhost:1420</code>, Join Game. On a Mac the desktop app is WebKit, where
+      <kbd>Tab</kbd> does not reach buttons unless macOS keyboard navigation is turned on, so the
+      button never gets focus and the check proves nothing. Lesson 0013, section 01, explains
+      why. Added 2026-11-28.</p>
+      <p><span class="k-label">Say why</span>What does <code>preventDefault</code> cancel, and
+      what breaks if you call it on every key?</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">04</span>Stage C: holding a key</h2>
+
+  <p>Lesson <a href="0009-every-input-is-a-lifetime.html">0009</a> is the background for this
+  stage: a held key is a lifetime, born on keydown and ended on keyup, and the browser does not
+  promise the keyup.</p>
+
+  <ol class="tasks" data-key="0011-c">
+    <li class="task" data-id="hold-a-key">
+      <h3 class="task-title">Turn while <kbd>Q</kbd> is held</h3>
+      <p><span class="k-label">Why now</span>A press action runs once. Turning has to run every
+      frame for as long as the key is down, and still be one edit.</p>
+      <p><span class="k-label">Build</span></p>
+      <ul>
+        <li>A second kind of action, a <code>HoldAction</code>, whose
+        <code>hold(context)</code> starts a <code>KeyHold</code> (or returns <code>null</code>
+        when there is nothing to act on). A <code>KeyHold</code> has <code>update(dt)</code>,
+        called every frame, and <code>end()</code>. An <code>Action</code> is either kind.</li>
+        <li>In <code>KeyInput</code>: a <code>Map</code> from <code>event.code</code> to the
+        <code>KeyHold</code> it started. On keydown for a hold action, ignore auto-repeats
+        (<code>event.repeat</code>) and codes already held. Listen for <code>keyup</code> too:
+        end the hold for that code and forget it. In <code>update(dt)</code>, update every
+        hold.</li>
+        <li><code>turnLeftAction</code> in <code>actions/placement.ts</code>: get a
+        manipulation from <code>context.manipulate()</code> (null means nothing is selected or a
+        recorded turn is on screen), <code>join()</code> it, and on every update set the
+        <code>angle</code> to seconds held &times; &pi;/2. On end, <code>release()</code>. Bind
+        <code>KeyQ</code>.</li>
+      </ul>
+      <details class="hint">
+        <summary>Hint: the two interfaces</summary>
+<pre><code>export interface HoldAction {
+  readonly id: string;
+  readonly label: string;
+  hold(context: EditorContext): KeyHold | null;
+}
+
+export interface KeyHold {
+  update(dt: number): void;
+  end(): void;
+}
+
+export type Action = PressAction | HoldAction;</code></pre>
+        <p>To tell the two apart in <code>KeyInput</code>: <code>if ("run" in action)</code>.
+        The <code>KeyHold</code> is most naturally a closure: <code>hold</code> declares
+        <code>let held = 0</code> and returns an object whose methods use it.</p>
+      </details>
+      <p><span class="k-label">Check</span>Hold <kbd>Q</kbd>: the selection wheels
+      counterclockwise about its centre. Let go, then press Ctrl+Z once: the whole turn goes
+      back, because it was one edit. Drag while holding <kbd>Q</kbd>: both at once, still one
+      undo step.</p>
+      <p><span class="k-label">Say why</span>Why is the map keyed by <code>event.code</code>
+      and not by action id? Think about what a keyup event carries, and what may have changed
+      since the keydown.</p>
+    </li>
+
+    <li class="task" data-id="guarantee-end">
+      <h3 class="task-title">Guarantee the end</h3>
+      <p><span class="k-label">Why now</span>No keyup arrives once the window loses focus, and
+      on macOS none arrives for a key released while Cmd is down.</p>
+      <p><span class="k-label">Build</span>On the window's <code>blur</code>, end every hold
+      and forget them all. Do the same on a keydown whose <code>event.key</code> is
+      <code>"Meta"</code>.</p>
+      <p><span class="k-label">Check</span>Hold <kbd>Q</kbd> and Cmd+Tab away: when you come
+      back the turn has stopped and stayed. Then lesson 0009's experiment, but not with
+      <kbd>Q</kbd>: Cmd+Q quits the desktop app. Add a second binding for
+      <code>turnLeft</code>, <code>KeyE</code> (a binding list can hold several keys), then hold
+      <kbd>E</kbd>, press Cmd, release <kbd>E</kbd>, release Cmd. With the Meta line it stops.
+      Remove that extra binding afterwards: task 10 gives <kbd>E</kbd> to turning right. Lesson
+      0014's event lab runs the same experiment on raw events. If you are
+      curious whether <code>main</code> has the bug 0009 predicted, commit, switch, and try it
+      there.</p>
+      <p><span class="k-label">Say why</span>Why <em>end</em> the holds on blur, keeping what
+      they did, rather than cancelling them?</p>
+    </li>
+
+    <li class="task" data-id="tap-and-hold">
+      <h3 class="task-title">Tap versus hold, and three more actions</h3>
+      <p><span class="k-label">Why now</span>Turning at 90&deg; a second makes a tap almost
+      invisible. A tap should be one small step.</p>
+      <p><span class="k-label">Build</span>How far a key has acted after <code>held</code>
+      seconds: one step at once, nothing more until 0.25&nbsp;s, then continuous:
+      <code>step + Math.max(0, held - 0.25) * perSecond</code>. Turning: 5&deg; a step (in
+      radians), 90&deg; a second. Then write <em>one</em> function that builds a hold action for
+      a given id, label, field (<code>"angle"</code> or <code>"logScale"</code>) and amount, and
+      use it for all four: turn left, turn right (negative), grow (<code>logScale</code>, a step
+      of <code>Math.log(1.05)</code>, <code>Math.log(1.5)</code> a second) and shrink
+      (negative). Bind <code>KeyE</code>, <code>Equal</code> and <code>Minus</code>.</p>
+      <p><span class="k-label">Check</span>Tap <kbd>Q</kbd>: a 5&deg; nudge. Hold it: a beat,
+      then smooth. <kbd>=</kbd> and <kbd>-</kbd> resize each unit in place. Hold <kbd>Q</kbd> and
+      <kbd>=</kbd> together: turning and growing, one undo step.</p>
+      <p><span class="k-label">Say why</span><code>set</code> takes the total so far, not the
+      change since the last frame. Why might that be? (Lesson 0012's question.)</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">05</span>Stage D: checking the names</h2>
+
+  <p>Every id is a bare <code>string</code> so far, so a typo is a key that silently does
+  nothing. This stage makes the compiler catch it, simplest way first.</p>
+
+  <ol class="tasks" data-key="0011-d">
+    <li class="task" data-id="hand-written-union">
+      <h3 class="task-title">Name the actions, by hand</h3>
+      <p><span class="k-label">Build</span>In <code>Action.ts</code>, write the ten ids out as
+      a type: <code>export type ActionId = "undo" | "redo" | "recordTurn" | &hellip;</code>.
+      Then use it wherever an id appears: both interfaces' <code>id</code>,
+      <code>Record&lt;ActionId, KeyBinding[]&gt;</code> in <code>Bindings</code>,
+      <code>actionById</code>'s parameter, the keymap method's return type, and your hold-action
+      builder's <code>id</code> parameter.</p>
+      <p><span class="k-label">Check</span>In <code>DEFAULT_BINDINGS</code>, rename
+      <code>undo</code> to <code>undoo</code>: an error. Delete the <code>restoreTurn</code>
+      entry: an error. Give an action the id <code>"undoo"</code>: an error. Put everything
+      back.</p>
+      <details class="hint">
+        <summary>Hint: the keymap method</summary>
+        <p><code>Object.keys</code> always returns <code>string[]</code>, so loop over
+        <code>Object.keys(this.bindings.actions) as ActionId[]</code>. The cast is safe here
+        because the record's keys are exactly the ids.</p>
+      </details>
+      <p>That is the whole trick. A <code>Record</code> over a union of ten strings is an
+      object type with exactly those ten keys, every one required. Nothing about widening is
+      involved, because every <code>id</code> is now <em>declared</em> as
+      <code>ActionId</code>.</p>
+      <p><span class="k-label">Say why</span>You now keep two lists, <code>ACTIONS</code> and
+      the union. The compiler checks that they agree in one direction only. Which direction,
+      and what slips through the other?</p>
+    </li>
+
+    <li class="task" data-id="derived-union">
+      <h3 class="task-title">Optional: derive the union from the list</h3>
+      <p><span class="k-label">Why now</span>To get rid of the second list, which is what
+      <code>main</code> does. Read lesson <a href="0010-meaning-not-keys.html#next">0010</a>,
+      section 04, before or after; this task is that section, done by hand.</p>
+      <p><span class="k-label">Build</span>Four steps, typechecking after each:</p>
+      <ol>
+        <li>Change both interfaces' <code>id</code> back to <code>string</code>. If they say
+        <code>ActionId</code> while <code>ActionId</code> is computed from the actions, the type
+        is defined in terms of itself, and TypeScript reports it as circular: &ldquo;Type alias
+        'ActionId' circularly references itself&rdquo;. (Checked; it is why <code>main</code>'s
+        interfaces say <code>string</code>.)</li>
+        <li>Replace the hand-written union with <code>export type ActionId = (typeof
+        ACTIONS)[number]["id"];</code> and add <code>export const probe: ActionId =
+        "nope";</code>. It compiles. Each <code>: PressAction</code> annotation makes its
+        <code>id</code> a <code>string</code>: the upcast from earlier.</li>
+        <li>Change each annotated object to <code>= { &hellip; } as const satisfies
+        PressAction</code>. For your hold-action builder, give it a type parameter,
+        <code>&lt;Id extends string&gt;(id: Id, &hellip;)</code>, and end the object it returns
+        with <code>satisfies HoldAction</code> instead of declaring the return type as
+        <code>HoldAction</code>. A declared return type is an annotation, so it would widen
+        <code>id</code> again; <code>satisfies</code> checks the shape and still types
+        <code>hold</code>'s parameter.</li>
+        <li>The probe should now fail, listing all ten ids. Delete it.</li>
+      </ol>
+      <p><span class="k-label">Say why</span>Hand-written or derived: which would you keep in
+      the repo, and what does each cost? Either answer is defensible. Not being able to say
+      why is not.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">06</span>Finish: compare with <code>main</code></h2>
+
+  <ol class="tasks" data-key="0011-e">
+    <li class="task" data-id="compare">
+      <h3 class="task-title">Read the original against yours</h3>
+      <p><span class="k-label">Build</span><code>git diff main -- client/src/engine/actions
+      client/src/engine/input</code>. For each difference, decide whose version is better and
+      why. Write down at least one thing <code>main</code> does that you did not, and one thing
+      you did better.</p>
+      <p>Two places worth a close look: how <code>main</code>'s <code>onBlur</code> empties its
+      map <em>before</em> ending the holds, and whether its <code>ramp</code> matches
+      yours.</p>
+      <p><span class="k-label">Say why</span>The whole design in two sentences, out loud.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">07</span>Read this next</h2>
+
+  <p><a href="https://gameprogrammingpatterns.com/command.html">Robert Nystrom, <em>Game
+  Programming Patterns</em>: Command</a>. Read it after stage B. It walks the path you just
+  walked, from buttons wired to functions to a table of command objects, and says why in one
+  line: to let players remap controls, &ldquo;we need an object that we can use to represent a
+  game action.&rdquo; Its later sections on undo are the server's half of this project.</p>
+
+  <h2 id="next"><span class="n">08</span>Next</h2>
+
+  <div class="nextup">
+    <p><strong>0012, many inputs, one edit.</strong> What happens inside
+    <code>Manipulation</code> when your hold actions call <code>set</code>: why each input keeps
+    a running total, why every frame starts again from where the units were when the
+    manipulation began, and why scale travels as a logarithm.</p>
+  </div>
+
+  <div class="ask">
+    <p><strong>Ask me, at any point.</strong> If a task is stuck, show me your diff
+    (<code>git diff</code>) and I will review it without handing over the answer. If a
+    <em>Say why</em> question has no answer you believe, ask it; that is usually where the
+    design is.</p>
+  </div>
+
+  <p class="srcline" style="margin-top:3rem">
+    <a href="../reference/input-path.html">Input cheat sheet</a> &middot;
+    <a href="0010-meaning-not-keys.html">&larr; 0010 Meaning, not keys</a> &middot;
+    <a href="../GLOSSARY.md">Glossary</a>
+  </p>
+
+</main>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/tasks.js"></script>
+</body>
+</html>

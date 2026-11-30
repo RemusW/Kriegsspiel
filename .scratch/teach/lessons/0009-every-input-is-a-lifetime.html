@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Every Input Is a Lifetime</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+<link rel="stylesheet" href="../assets/quiz.css">
+</head>
+<body>
+<main class="page">
+
+  <p class="eyebrow">Lesson 0009 &middot; The first hop: input</p>
+  <h1>Every input is a lifetime</h1>
+  <p class="standfirst">The mission's first test begins at &ldquo;an umpire's drag&rdquo;, and
+  eight lessons have covered what happens once a command exists. This one covers how a drag
+  becomes a command in the first place. One idea organises the whole input layer:
+  every object in it lives exactly as long as the physical input it stands for.</p>
+
+  <h2><span class="n">00</span>First, from memory</h2>
+
+  <ol class="quiz" data-label="Warm-up">
+    <li class="q" data-answer="2">
+      <p class="prompt">Why do tools read the units as drawn, never <code>board.pawns</code>?</p>
+      <ul class="options">
+        <li>The stored board omits other umpires' units</li>
+        <li>The stored board lags the screen by a round trip</li>
+        <li>The stored board is frozen while a drag runs</li>
+        <li>The stored board keeps its positions in pixels</li>
+      </ul>
+      <p class="why">It lags by a round trip, so a second drag inside that window would measure
+      from a stale position and undo the first (lesson 0003). Every gesture below reads
+      <code>context.pick</code> and <code>context.units()</code> for exactly this reason.</p>
+    </li>
+    <li class="q" data-answer="4">
+      <p class="prompt">In lesson 0007's phrase, what is presence?</p>
+      <ul class="options">
+        <li>A command that is excluded from undo</li>
+        <li>A snapshot filtered down to one umpire</li>
+        <li>A delta streamed out at twenty hertz</li>
+        <li>The unsent prefix of one umpire's edit</li>
+      </ul>
+      <p class="why">The unsent prefix. Everything a manipulation previews before its last
+      input lets go is that prefix. Today it goes into <code>PendingEdits</code> and stays on
+      this client. This lesson is about where the prefix comes from.</p>
+    </li>
+    <li class="q" data-answer="1">
+      <p class="prompt">Why does an umpire's undo history end with their connection?</p>
+      <ul class="options">
+        <li>Undo records a session, not the game</li>
+        <li>The server cannot keep it any longer</li>
+        <li>The next connection reuses the same id</li>
+        <li>A save would grow too large to load</li>
+      </ul>
+      <p class="why">It is a record of what one umpire did while connected, absent from saves
+      and cleared by a load, so it lives exactly as long as the thing it describes (ADR 0018).
+      <strong>Keep that sentence.</strong> This lesson applies it to a mouse button.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">01</span>Two readers, one door</h2>
+
+  <p>Raw events reach the editor through two readers. <code>KeyInput</code> listens to the
+  window's keys; <code>ToolInput</code> listens to the left mouse button on the canvas. Each
+  turns what it hears into calls on a small vocabulary of plain data: an <code>Action</code>
+  for a key, a <code>Tool</code> for the mouse. Neither vocabulary ever sees the engine. Both
+  reach it through <code>EditorContext</code>
+  (<code>EditorContext.ts:9</code>), an interface of nine members, and nothing else.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 244" role="img" aria-label="Keyboard events flow through KeyInput to an Action, which may start a KeyHold. Left-button events flow through ToolInput to a Tool, which may start a Gesture. KeyHolds and Gestures both join one Manipulation, which sends one place command.">
+      <defs>
+        <marker id="ah" viewBox="0 0 6 6" refX="6" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path class="darrow" d="M0,0 L6,3 L0,6 z"/></marker>
+        <marker id="ahh" viewBox="0 0 6 6" refX="6" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path class="darrow-hot" d="M0,0 L6,3 L0,6 z"/></marker>
+      </defs>
+
+      <text class="dlabel" x="4" y="14">RAW EVENTS</text>
+      <text class="dlabel" x="148" y="14">READER</text>
+      <text class="dlabel" x="262" y="14">VOCABULARY</text>
+      <text class="dlabel" x="376" y="14">ONE INPUT'S LIFE</text>
+      <text class="dlabel" x="506" y="14">ONE EDIT</text>
+
+      <!-- keyboard row -->
+      <rect class="dbox" x="4" y="26" width="130" height="46"/>
+      <text class="dtitle" x="12" y="45">Keyboard</text>
+      <text class="dlabel" x="12" y="61">keydown, keyup, blur</text>
+      <line class="dline" x1="134" y1="49" x2="147" y2="49" marker-end="url(#ah)"/>
+      <rect class="dbox" x="148" y="26" width="100" height="46"/>
+      <text class="dtitle" x="156" y="45">KeyInput</text>
+      <text class="dlabel" x="156" y="61">via Keymap</text>
+      <line class="dline" x1="248" y1="49" x2="261" y2="49" marker-end="url(#ah)"/>
+      <rect class="dbox" x="262" y="26" width="100" height="46"/>
+      <text class="dtitle" x="270" y="45">Action</text>
+      <text class="dlabel" x="270" y="61">press or hold</text>
+      <line class="dhot" x1="362" y1="49" x2="375" y2="49" marker-end="url(#ahh)"/>
+      <rect class="dfill" x="376" y="26" width="116" height="46"/>
+      <text class="dtitle" x="384" y="45">KeyHold</text>
+      <text class="dlabel" x="384" y="61">keydown &#8594; keyup</text>
+
+      <line class="ddash" x1="312" y1="72" x2="312" y2="86"/>
+      <text class="dlabel" x="270" y="98">press: runs at once,</text>
+      <text class="dlabel" x="270" y="110">no lifetime</text>
+
+      <!-- pointer row -->
+      <rect class="dbox" x="4" y="150" width="130" height="46"/>
+      <text class="dtitle" x="12" y="169">Left button</text>
+      <text class="dlabel" x="12" y="185">down, move, up, lost</text>
+      <line class="dline" x1="134" y1="173" x2="147" y2="173" marker-end="url(#ah)"/>
+      <rect class="dbox" x="148" y="150" width="100" height="46"/>
+      <text class="dtitle" x="156" y="169">ToolInput</text>
+      <text class="dlabel" x="156" y="185">holds one Press</text>
+      <line class="dline" x1="248" y1="173" x2="261" y2="173" marker-end="url(#ah)"/>
+      <rect class="dbox" x="262" y="150" width="100" height="46"/>
+      <text class="dtitle" x="270" y="169">Tool</text>
+      <text class="dlabel" x="270" y="185">click or begin</text>
+      <line class="dhot" x1="362" y1="173" x2="375" y2="173" marker-end="url(#ahh)"/>
+      <rect class="dfill" x="376" y="150" width="116" height="46"/>
+      <text class="dtitle" x="384" y="169">Gesture</text>
+      <text class="dlabel" x="384" y="185">4 px &#8594; up or lost</text>
+
+      <line class="ddash" x1="312" y1="196" x2="312" y2="210"/>
+      <text class="dlabel" x="270" y="222">click: runs at once,</text>
+      <text class="dlabel" x="270" y="234">no lifetime</text>
+
+      <!-- the meeting point -->
+      <polyline class="dhot" points="492,49 499,49 499,104 505,104" marker-end="url(#ahh)"/>
+      <polyline class="dhot" points="492,173 499,173 499,120 505,120" marker-end="url(#ahh)"/>
+      <rect class="dfill" x="506" y="86" width="130" height="46"/>
+      <text class="dtitle" x="514" y="105">Manipulation</text>
+      <text class="dlabel" x="514" y="121">first in &#8594; last out</text>
+      <line class="dhot" x1="571" y1="132" x2="571" y2="157" marker-end="url(#ahh)"/>
+      <rect class="dbox" x="506" y="158" width="130" height="40"/>
+      <text class="dtitle" x="514" y="175">place command</text>
+      <text class="dlabel" x="514" y="189">one undo step</text>
+    </svg>
+    <figcaption>Shaded boxes are lifetimes: each is born and dies with one physical input.
+    A press action and a click have no lifetime at all; they act on the event and are done.
+    Not drawn: <code>KeyState</code>, the camera's key reader, which only tracks which keys
+    are down and is deliberately kept apart from <code>KeyInput</code> so a key cannot be
+    claimed twice.</figcaption>
+  </figure>
+
+  <p>Read the shaded column as the subject of this lesson. Undo, the turn keys and a click
+  with the spawn tool are all instantaneous: one event, one call, a command sent or not
+  (<code>history.ts:11</code>, <code>spawn.ts:12</code>). Everything interesting, and every
+  bug, lives in the shaded boxes.</p>
+
+  <h2><span class="n">02</span>Born with the input, dead with it</h2>
+
+  <table>
+    <thead><tr><th>Object</th><th>Born</th><th>Ends (keeps)</th><th>Cancelled (discards)</th></tr></thead>
+    <tbody>
+      <tr><td><code>Press</code></td><td>left-button <code>pointerdown</code></td>
+      <td><code>pointerup</code></td><td><code>pointercancel</code> or
+      <code>lostpointercapture</code></td></tr>
+      <tr><td><code>Gesture</code></td><td>pointer passes 4&nbsp;px and the tool takes the
+      drag</td><td><code>end()</code> on the release</td><td><code>cancel()</code> when the
+      press is lost</td></tr>
+      <tr><td><code>KeyHold</code></td><td>first keydown of a hold action</td>
+      <td><code>keyup</code> of the same <code>code</code>, or <code>blur</code></td>
+      <td>never</td></tr>
+      <tr><td><code>Manipulation</code></td><td>first <code>manipulate()</code> with units
+      selected</td><td>its last input releases</td><td>any one input cancels</td></tr>
+    </tbody>
+  </table>
+
+  <p>Each long-lived reader owns a <strong>slot</strong> for its lifetimes, and the slot's
+  type says how many may be alive at once:</p>
+
+  <ul>
+    <li><code>ToolInput.press: Press | null</code>: one. A second pointer is turned away at
+    the door (<code>ToolInput.ts:55</code>). The tool is looked up once, at the press, and
+    stored in it, so switching tools mid-drag leaves the drag with the tool that began it
+    (<code>:56</code>).</li>
+    <li><code>KeyInput.held: Map&lt;string, KeyHold&gt;</code>, keyed by physical key: one
+    per key, so <kbd>Q</kbd> and <kbd>=</kbd> can turn and grow at once
+    (<code>KeyInput.ts:18</code>).</li>
+    <li><code>KSEngine.manipulation: Manipulation | null</code>: one, filled with
+    <code>??=</code> (<code>KriegsspielEngine.ts:108</code>), so whichever input arrives
+    first creates it and the rest join it.</li>
+  </ul>
+
+  <p class="with-note">This is the State pattern, in the variant Robert Nystrom calls
+  <a href="https://gameprogrammingpatterns.com/state.html">instantiated states</a>: a state
+  is an object, made on entry and thrown away on exit, carrying the data that only means
+  something while it lasts. His heroine's ducking state keeps a <code>chargeTime_</code> it
+  increments each <code>update()</code>, moved out of the heroine because &ldquo;that piece of
+  data is only meaningful while in that state&rdquo;. Here is the same thing, written for
+  a turn key:</p>
+  <p class="note">The pattern's stated goal, in the same chapter: &ldquo;to encapsulate all of
+  the behavior and data for one state in a single class.&rdquo; A <code>KeyHold</code> is a
+  closure rather than a class; the point survives.</p>
+
+<pre><code>hold: (context) =&gt; {
+  const manipulation = context.manipulate();
+  if (!manipulation) return null;
+  const input = manipulation.join();
+  <span class="k">let held = 0;</span>               <span class="c">// chargeTime_, by another name</span>
+  input.set({ [field]: amount(held) });
+  return {
+    update(dt) {
+      <span class="k">held += dt;</span>
+      input.set({ [field]: amount(held) });
+    },
+    end: () =&gt; input.release(),
+  };
+},</code></pre>
+  <p class="srcline">client/src/engine/actions/placement.ts:34&ndash;46</p>
+
+  <p>The alternative is flags. Picture <code>selectTool</code> with fields
+  <code>dragOrigin</code> and <code>isDragging</code>. Every way out of a drag (release,
+  cancel, a second press, a tool switch) has to reset them, and the one exit you forget leaks
+  into the next drag. Nystrom's version of that bug: &ldquo;keep hammering B while she's in
+  the air, and she will float forever.&rdquo; With a gesture object there is nothing to reset.
+  <code>ToolInput</code> drops it, and its fields go with it: &ldquo;nothing keeps it
+  afterwards, so no gesture can leave state behind for the next&rdquo;
+  (<code>Gesture.ts:4</code>).</p>
+
+  <p>One more detail decides who owns a press. A tool can say no in two ways, and they are
+  different nothings. <code>begin</code> returning <code>null</code> means <em>not mine</em>,
+  which is how the marquee tool offers a press to <code>grabUnits</code> first and falls
+  back to a box (<code>marquee.ts:16</code>). Returning <code>IGNORED</code> means <em>mine,
+  and I will do nothing with it</em>: a press on a unit with no table point under it still
+  belongs to the unit, so it must not turn into a selection box
+  (<code>MoveDrag.ts:28&ndash;32</code>).</p>
+
+  <h2><span class="n">03</span>The browser does not balance your pairs</h2>
+
+  <p class="with-note">In WebGPU a render pass you began and never ended is a validation error
+  at <code>finish()</code>. Raw input is made of begin/end pairs too:
+  <code>pointerdown</code> and <code>pointerup</code>, <code>keydown</code> and
+  <code>keyup</code>. There is no validation layer for them. The browser may deliver a begin
+  with no end, or several begins for one, and will not say so. So every lifetime above needs
+  an end the code guarantees for itself, and that is what most of the defensive lines in
+  these files are for.</p>
+  <p class="note">This is why input bugs are almost always lifetime bugs: a stuck key, a drag
+  that never lets go, a box that stays on screen. Each is an end that never arrived.</p>
+
+  <table class="breaks">
+    <thead><tr><th>What goes wrong</th><th>What the code does, and where</th></tr></thead>
+    <tbody>
+      <tr><td>The release happens off the canvas, over the toolbar</td>
+      <td>Captures the pointer at the press, so &ldquo;subsequent events for the pointer will
+      be targeted at the capture element&rdquo;
+      (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/setPointerCapture">MDN</a>).
+      <code>ToolInput.ts:67</code></td></tr>
+      <tr><td>The browser takes the pointer away</td>
+      <td>Cancels on <code>pointercancel</code> and <code>lostpointercapture</code>. MDN's
+      first example cause is &ldquo;the user switching applications using an application
+      switcher interface&rdquo;
+      (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/pointercancel_event">MDN</a>).
+      <code>ToolInput.ts:41&ndash;42, 109</code></td></tr>
+      <tr><td>A normal release also fires <code>lostpointercapture</code></td>
+      <td><code>onPointerUp</code> empties the slot itself, so the cancel handler that runs
+      afterwards finds no press. The spec requires <code>pointerup</code> to release capture
+      implicitly (<a href="https://www.w3.org/TR/pointerevents3/">Pointer Events 3</a>,
+      &sect;4.2.6), and releasing fires <code>lostpointercapture</code>.
+      <code>ToolInput.ts:101</code></td></tr>
+      <tr><td>The window loses focus with a key down, and its keyup never comes</td>
+      <td>Ends every hold on <code>blur</code>, which &ldquo;fires when the window has lost
+      focus&rdquo; (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/blur_event">MDN</a>).
+      <code>KeyInput.ts:71&ndash;75</code></td></tr>
+      <tr><td>Auto-repeat sends more keydowns for one press</td>
+      <td>Ignores <code>event.repeat</code> and any code already held. Press actions do
+      <em>not</em> ignore it, which is how holding Ctrl+Z keeps undoing.
+      <code>KeyInput.ts:50&ndash;54</code></td></tr>
+      <tr><td>macOS sends no keyup for a key released while Cmd is down</td>
+      <td><code>KeyState</code> forgets every held key when Cmd goes down
+      (<code>KeyState.ts:63&ndash;67</code>). <code>KeyInput</code> does nothing. See
+      section 05.</td></tr>
+    </tbody>
+  </table>
+
+  <p>The third row matters more than it looks. The capture-loss event comes only after every
+  <code>pointerup</code> handler has finished, so the slot is already empty when it arrives:</p>
+
+<pre><code>private onPointerUp = (event: PointerEvent) =&gt; {
+  const press = this.press;
+  if (!press || event.pointerId !== press.pointerId || event.button !== 0) {
+    return;
+  }
+  <span class="k">this.press = null;</span>    <span class="c">// emptied here, on the release itself</span>
+  if (press.dragging) {
+    press.gesture?.end(this.keymap.press(event));
+  } else {
+    press.tool?.click(this.context, this.keymap.press(event));
+  }
+};</code></pre>
+  <p class="srcline">client/src/engine/tools/ToolInput.ts:96&ndash;107</p>
+
+  <p>Imagine leaving that line out and letting <code>onPointerLost</code> empty the slot, since
+  it runs after every release anyway. Most drags would survive. A drag that was its
+  manipulation's <em>last</em> input has already sent its command, and the stray cancel finds
+  the manipulation over (<code>Manipulation.ts:147</code>). But with a turn key still held the
+  manipulation is not over, and that cancel would throw the turn away along with the drag. The
+  bug would show only while a key is held: rare enough to ship.</p>
+
+  <h2><span class="n">04</span>Two ways to end</h2>
+
+  <p>Every lifetime ends one of two ways, and they mean opposite things. <strong>End</strong>
+  keeps what the input did; when the last input of a manipulation ends, its one
+  <code>place</code> goes out (<code>Manipulation.ts:133&ndash;143</code>).
+  <strong>Cancel</strong> throws away the <em>whole</em> manipulation, every other input's
+  part included (<code>Manipulation.ts:59&ndash;62, 146&ndash;150</code>).</p>
+
+  <p>Notice which events map to which. Losing the pointer cancels. Losing focus with a key down
+  <em>ends</em>, deliberately:</p>
+
+  <blockquote><p>No key's release will arrive once the window loses focus. What the keys did
+  is already on screen, so it is kept rather than thrown away.</p>
+  <cite>KeyInput.ts:67&ndash;70</cite></blockquote>
+
+  <p class="with-note">That asymmetry is a decision, recorded in two places (here, and
+  &ldquo;losing the pointer mid-drag cancels the whole manipulation&rdquo; in
+  <code>CLAUDE.md</code>). My position is that it is right. A cancel is the platform saying the
+  press was never really yours (a touch that became a scroll, a palm on a stylus screen), so its
+  result is not something you chose. A blur only means the platform lost track of keys you held
+  on purpose.</p>
+  <p class="note"><strong>What would change my mind:</strong> if switching apps mid-drag on
+  desktop fires <code>pointercancel</code>, then the commonest real cause of both is one
+  Cmd+Tab, and the code treats one user action two ways. Start a drag, Cmd+Tab away, come back,
+  and see whether the units stayed.</p>
+
+  <h2><span class="n">05</span>Predict, then try it</h2>
+
+  <p>The table in section 03 has one row where two readers disagree. Firefox's tracker states
+  the macOS behaviour plainly (<a href="https://bugzilla.mozilla.org/show_bug.cgi?id=1299553">bug
+  1299553</a>): &ldquo;If cmd key is pressed, keydown events are still fired for other keys,
+  but the keyup events won't be.&rdquo; A Mozilla engineer explains: &ldquo;macOS does not
+  notify the timing and fact to native apps.&rdquo; <code>KeyState</code> guards against it.
+  <code>KeyInput</code>, whose hold actions are the only keys in the editor that do something
+  <em>until</em> a keyup, does not.</p>
+
+  <div class="callout">
+    <span class="label">Predict first</span>
+    <p>In the desktop app on your Mac: select a unit. Hold <kbd>E</kbd> until it turns. Still
+    holding it, press and hold <kbd>Cmd</kbd>. Release <kbd>E</kbd>. Release <kbd>Cmd</kbd>.
+    Before you try it, write down what the unit does next, and which line of
+    <code>KeyInput.ts</code> explains it.</p>
+  </div>
+
+  <details class="hint">
+    <summary>My prediction, after you have made yours</summary>
+    <p>It keeps turning at 90&deg; a second, with nothing held, until you press and release
+    <kbd>E</kbd> again or the window loses focus. <code>held</code> still has
+    <code>KeyE</code> because its keyup never came (<code>KeyInput.ts:60&ndash;65</code> never
+    runs), and the engine calls <code>keys.update(dt)</code> every frame
+    (<code>KriegsspielEngine.ts:185</code>), so the hold keeps adding time. The next
+    <kbd>E</kbd> keydown is turned away as already held (<code>:54</code>); its keyup is what
+    finally ends it.</p>
+    <p><strong>Unverified.</strong> I have not run this. Mozilla's bug and the comment in
+    <code>KeyState</code> both say the keyup never arrives. Whether that also holds for a key
+    that went down <em>before</em> Cmd is exactly what your Mac will tell you. If the unit stops,
+    there is no bug, and <code>KeyState</code>'s line is the over-cautious one.</p>
+  </details>
+
+  <p>If it does keep turning, the fix is yours to write. It is about three lines. What it costs:
+  pressing Cmd mid-turn would end the turn there, as one undo step, even if you meant to keep
+  going. That is the same policy <code>KeyState</code> already applies to the camera, so it is
+  at least consistent.</p>
+
+  <details class="hint">
+    <summary>Where it goes</summary>
+    <p>In <code>onKeyDown</code>, and before <code>this.keymap.action(event)</code> gets a
+    chance to return early: Cmd on its own matches no binding, so anything placed after that
+    line never sees it. You already have a method that ends every hold and keeps what they
+    did.</p>
+  </details>
+
+  <h2><span class="n">06</span>Check yourself</h2>
+
+  <ol class="quiz" data-label="Check">
+    <li class="q" data-answer="3">
+      <p class="prompt">Every normal release is followed by <code>lostpointercapture</code>.
+      Why does that not cancel the drag that just ended?</p>
+      <ul class="options">
+        <li>Capture is kept until the next press begins</li>
+        <li>Browsers skip it after an ordinary pointerup</li>
+        <li>ToolInput empties its press slot before then</li>
+        <li>A gesture ignores cancel after it has ended</li>
+      </ul>
+      <p class="why"><code>onPointerUp</code> has already emptied the slot
+      (<code>ToolInput.ts:101</code>), so <code>onPointerLost</code> finds no press. The last option is tempting and false:
+      <code>MoveDrag</code> keeps no &ldquo;ended&rdquo; flag, and with a turn key still held
+      a stray cancel would discard the turn too.</p>
+    </li>
+    <li class="q" data-answer="1">
+      <p class="prompt">A press lands on a unit, but no table point can be found under it.
+      What does <code>grabUnits</code> return?</p>
+      <ul class="options">
+        <li>IGNORED, so the press never becomes a box</li>
+        <li>null, so the marquee tool draws a box</li>
+        <li>A MoveDrag that waits for a table point</li>
+        <li>null, so ToolInput asks again next move</li>
+      </ul>
+      <p class="why"><code>IGNORED</code>: the press belongs to the unit, so the tool claims
+      it and does nothing. <code>null</code> would hand it to the marquee. And
+      <code>ToolInput</code> never asks twice: &ldquo;a tool that declines the drag is not asked
+      again&rdquo; (<code>ToolInput.ts:88</code>).</p>
+    </li>
+    <li class="q" data-answer="4">
+      <p class="prompt">You hold <kbd>E</kbd> long enough to auto-repeat. Why does the turn
+      not restart?</p>
+      <ul class="options">
+        <li>The browser sends no keydown while held</li>
+        <li>Keymap drops any event whose code repeats</li>
+        <li>The manipulation refuses a second join</li>
+        <li>KeyInput ignores repeats and held codes</li>
+      </ul>
+      <p class="why"><code>event.repeat || this.held.has(event.code)</code>
+      (<code>KeyInput.ts:54</code>). The browser does send repeats (MDN: <code>repeat</code>
+      is true when the key &ldquo;is being held down such that it is automatically
+      repeating&rdquo;), and press actions deliberately act on them.</p>
+    </li>
+    <li class="q" data-answer="2">
+      <p class="prompt">The window blurs mid-turn, <kbd>Q</kbd> held, no drag. What becomes of
+      the turn so far?</p>
+      <ul class="options">
+        <li>Discarded, with every other input's part</li>
+        <li>Kept, and sent since no other input holds</li>
+        <li>Frozen until the window regains its focus</li>
+        <li>Kept on screen, and never sent at all</li>
+      </ul>
+      <p class="why">Blur <em>ends</em> holds, it does not cancel them. <kbd>Q</kbd> was the
+      manipulation's only input, so its release is the last one and the <code>place</code>
+      goes out.</p>
+    </li>
+    <li class="q" data-answer="4">
+      <p class="prompt">What makes it impossible for a cancelled marquee to leak its start point
+      into the next drag?</p>
+      <ul class="options">
+        <li>cancel() resets the start to the origin</li>
+        <li>ToolInput clears the store when presses end</li>
+        <li>Each tool validates its fields on pointerdown</li>
+        <li>The start point dies with its gesture object</li>
+      </ul>
+      <p class="why"><code>start</code> is a field of <code>MarqueeGesture</code>, and the
+      gesture is dropped with its press. There is no reset to forget, because there is nothing
+      left to reset.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">07</span>Say it aloud</h2>
+
+  <p>Out loud, without the code open: <strong>Shift-drag an unselected unit. Halfway, let go
+  of Shift and press <kbd>Q</kbd>. Let go of the mouse, then of <kbd>Q</kbd>.</strong> Name
+  every object that is born, the event that ends each one, and the event that sends the
+  command.</p>
+
+  <details class="hint">
+    <summary>Check your answer</summary>
+    <ol class="steps">
+      <li><code>pointerdown</code>: <code>ToolInput</code> fills its slot with a
+      <code>Press</code>, fixes the tool, captures the pointer and records a
+      <code>PressHit</code>: the unit, the table point, and the modifiers held, which are
+      <code>extend</code> and <code>fast</code>, both bound to Shift.</li>
+      <li>Past 4&nbsp;px: the tool's <code>begin</code> runs <code>grabUnits</code>. The unit
+      is not selected, so it is added (<code>extend</code> as held <em>at the press</em>),
+      <code>manipulate()</code> creates the <code>Manipulation</code>, and a
+      <code>MoveDrag</code> joins it with <code>lifts</code> set.</li>
+      <li><kbd>Q</kbd> keydown: <code>turnLeft</code>'s <code>hold</code> calls
+      <code>manipulate()</code>, gets the same manipulation, and joins it. A
+      <code>KeyHold</code> takes the <code>KeyQ</code> slot.</li>
+      <li class="hot"><code>pointerup</code>: the press slot empties and the drag ends. The
+      manipulation still has <kbd>Q</kbd>, so <strong>nothing is sent</strong>; the units are
+      no longer lifted, so they drop to the table and keep turning.</li>
+      <li class="hot"><kbd>Q</kbd> keyup: the last input releases. The engine's slot empties,
+      one <code>place</code> goes out, and the preview stands in <code>PendingEdits</code>
+      until the board comes back.</li>
+    </ol>
+    <p>Why let go of Shift first? A binding's modifiers must match exactly
+    (<code>Keymap.ts:53&ndash;59</code>), so Shift+<kbd>Q</kbd> is not <kbd>Q</kbd>. That is
+    the next lesson's subject.</p>
+  </details>
+
+  <h2><span class="n">08</span>Read this next</h2>
+
+  <p><a href="https://gameprogrammingpatterns.com/state.html">Robert Nystrom, <em>Game
+  Programming Patterns</em>: State</a>. It is written about the same problem (a character's
+  controls), it starts from the flags version and its bugs, and its sections on classes for
+  each state, enter and exit actions, and instantiated states map one-to-one onto
+  <code>Gesture</code>, <code>KeyHold</code> and the slots above. Free online, and short. The
+  differences are worth noticing too: his states replace each other inside one machine, while
+  here a gesture is the whole machine for one drag, and the slot is the &ldquo;current
+  state&rdquo; pointer.</p>
+
+  <h2 id="next"><span class="n">09</span>Next</h2>
+
+  <div class="nextup">
+    <p>This opens a short run on the input path. Proposed, in order:</p>
+    <p><strong>0010, meaning, not keys.</strong> <code>Keymap</code>, <code>Modifier</code> and
+    <code>KeyboardEvent.code</code>; why Shift+Q is not Q; why a <code>PressPoint</code> carries
+    its modifiers, and why <code>MoveDrag</code> reads them at the press while the marquee
+    reads them at the release. Plus the TypeScript that makes <code>ACTIONS</code> and
+    <code>TOOLS</code> the single place each is defined (<code>as const</code>,
+    <code>satisfies</code>, a type derived from a value). Reading: Nystrom's
+    <a href="https://gameprogrammingpatterns.com/command.html">Command</a> chapter.</p>
+    <p><strong>0011, many inputs, one edit.</strong> The maths inside
+    <code>Manipulation</code>: why each input keeps a total instead of adding increments, why
+    every frame starts again from the units as they were at the start, and why scale travels
+    as a logarithm. This one is in your home territory.</p>
+  </div>
+
+  <div class="ask">
+    <p><strong>Ask me.</strong> Anything here that did not land, and especially: <em>why
+    tools and actions are plain objects in a list rather than classes</em>; <em>why
+    <code>EditorContext</code> is an interface rather than the engine itself</em>; and
+    <em>what multi-touch would need</em>, given that the press slot holds one pointer.</p>
+    <p>Two claims are unverified and marked as such: the Cmd prediction in section 05, and
+    whether app switching cancels a desktop drag, in section 04's note. Both are a minute's
+    test on your machine.</p>
+  </div>
+
+  <p class="srcline" style="margin-top:3rem">
+    <a href="../reference/input-path.html">Input cheat sheet</a> &middot;
+    <a href="../reference/network-model.html">Network cheat sheet</a> &middot;
+    <a href="0008-build-the-presence-channel.html">&larr; 0008 Build the presence channel</a> &middot;
+    <a href="../GLOSSARY.md">Glossary</a>
+  </p>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

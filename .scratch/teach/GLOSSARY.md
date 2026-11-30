@@ -2,7 +2,8 @@
 
 The language of the client-server model in this project. The repository's own
 `GLOSSARY.md` at the root holds *domain* language (board, piece, umpire, turn); this file
-holds *networking* language only. Keep the two from drifting.
+holds *networking* language and, since lesson 0009, the language of the client's input
+path. Keep the two from drifting.
 
 A term earns a place here once it can be used correctly, not when it has been met once.
 
@@ -57,3 +58,24 @@ From lesson 0005: *trigger / render / commit*, *reference identity*, *subscripti
 storage)*, *push vs. pull*, *per-frame state*. Note the house rule this lesson sets: say
 "a store is a subscription", never "a store is where state lives" &mdash; the second is the
 phrasing that makes the placement question unanswerable.
+
+From lesson 0009 (input): *lifetime*, *slot*, *press*, *gesture*, *hold (vs. press action)*,
+*click slop*, *pointer capture*, *end (keeps) vs. cancel (discards)*, *instantiated state*,
+*declining (`null`) vs. claiming (`IGNORED`)*. House rule: a *gesture* is always a drag in
+progress. A click is not a gesture, because a click has no lifetime.
+
+From lesson 0010 (input): *chord*, *modifier* (a meaning, never a key), *binding*, *exact vs.
+subset match*, *widening vs. non-widening literal*, *contextual type*, *const assertion*,
+*annotation vs. `satisfies`*. House rule: say "the annotation is the variable's type" and
+"`satisfies` checks without changing the type"; never "`satisfies` keeps the literal", which
+is the misconception the lesson exists to undo.
+
+From lessons 0012 and 0013 (input, browser layer): *event (a change) vs. state (their
+integral)*, *job*, *run to completion*, *push vs. pull*, *coalesced events*, *target*,
+*focus*, *capture vs. bubbling*, *currentTarget*, *default action*, *passive listener*, *event
+delegation*. House rule: "the browser tells you what changed; you keep what is true".
+
+From lesson 0014 (input, interpretation): *interpreter (memory plus a rule)*, *fact*, *click
+slop (a dead zone)*, *reading modifiers at the press vs. at the release*. House rule: a
+*fact* is what an interpreter concludes from several events; never call a single event a
+click or a drag.

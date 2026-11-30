@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What Arrives, and When</title>
+<link rel="stylesheet" href="../assets/lesson.css">
+<link rel="stylesheet" href="../assets/quiz.css">
+</head>
+<body>
+<main class="page">
+
+  <p class="eyebrow">Lesson 0012 &middot; Input from the ground up &middot; 1 of 4</p>
+  <h1>What arrives, and when</h1>
+  <p class="standfirst">The last three lessons started at the top of the input system and took
+  the layers underneath for granted. This series starts at the bottom, with what the browser
+  actually hands your code when you touch a key or the mouse, and climbs one layer per lesson
+  until it meets the task list in 0011 again.</p>
+
+  <h2><span class="n">01</span>The whole climb, in one picture</h2>
+
+  <p>Input is a pipeline. Like the graphics pipeline, it is a fixed order of stages, each
+  taking one kind of data and handing the next stage a different kind, and no stage needs to
+  know about the ones two steps away. The difference is direction: in graphics the data gets
+  more concrete as it goes (vertices, then fragments, then pixels). In input it gets more
+  <em>meaningful</em>: a switch closing becomes &ldquo;Q went down&rdquo;, which becomes
+  &ldquo;Q is held&rdquo;, which becomes &ldquo;turn the selection&rdquo;.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 330" role="img" aria-label="Six stages of input, from hardware at the bottom to the edit at the top, with what each hands upward and where it lives in the app.">
+      <defs>
+        <marker id="up" viewBox="0 0 6 6" refX="3" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path class="darrow-hot" d="M0,0 L6,3 L0,6 z"/></marker>
+      </defs>
+      <text class="dlabel" x="28" y="14">STAGE</text>
+      <text class="dlabel" x="236" y="14">HANDS UPWARD</text>
+      <text class="dlabel" x="446" y="14">IN THIS APP</text>
+      <line class="dhot" x1="10" y1="318" x2="10" y2="32" marker-end="url(#up)"/>
+
+      <rect class="dbox" x="20" y="26" width="616" height="42"/>
+      <text class="dtitle" x="28" y="44">6 &middot; Effect</text>
+      <text class="dlabel" x="28" y="59">drawn at once, sent once</text>
+      <text class="dlabel" x="236" y="51">Placement, ClientMessage</text>
+      <text class="dlabel" x="446" y="51">Manipulation, PendingEdits</text>
+
+      <rect class="dbox" x="20" y="76" width="616" height="42"/>
+      <text class="dtitle" x="28" y="94">5 &middot; Meaning</text>
+      <text class="dlabel" x="28" y="109">what the umpire wants</text>
+      <text class="dlabel" x="236" y="101">ActionId, Tool, Gesture</text>
+      <text class="dlabel" x="446" y="101">actions/, tools/</text>
+
+      <rect class="dbox" x="20" y="126" width="616" height="42"/>
+      <text class="dtitle" x="28" y="144">4 &middot; Interpretation</text>
+      <text class="dlabel" x="28" y="159">events become facts</text>
+      <text class="dlabel" x="236" y="151">a click, a drag, a held key</text>
+      <text class="dlabel" x="446" y="151">ToolInput, KeyInput, Keymap</text>
+
+      <rect class="dfill" x="20" y="176" width="616" height="42"/>
+      <text class="dtitle" x="28" y="194">3 &middot; Listeners</text>
+      <text class="dlabel" x="28" y="209">your code, once per event</text>
+      <text class="dlabel" x="236" y="201">a position, a remembered key</text>
+      <text class="dlabel" x="446" y="201">KeyState, ToolInput, KeyInput</text>
+
+      <rect class="dfill" x="20" y="226" width="616" height="42"/>
+      <text class="dtitle" x="28" y="244">2 &middot; Browser</text>
+      <text class="dlabel" x="28" y="259">DOM events, sent to a target</text>
+      <text class="dlabel" x="236" y="251">KeyboardEvent, PointerEvent</text>
+      <text class="dlabel" x="446" y="251">not your code</text>
+
+      <rect class="dfill" x="20" y="276" width="616" height="42"/>
+      <text class="dtitle" x="28" y="294">1 &middot; Hardware and OS</text>
+      <text class="dlabel" x="28" y="309">switches, focus, key repeat</text>
+      <text class="dlabel" x="236" y="301">OS key and mouse events</text>
+      <text class="dlabel" x="446" y="301">not your code</text>
+    </svg>
+    <figcaption>Read from the bottom up. Shaded: this lesson. Lesson 0013 is stage 2 in depth
+    (where an event goes), 0014 is stage 4, 0015 is stages 5 and 6, and then the task list in
+    0011 builds stages 3 to 5 for the keyboard.</figcaption>
+  </figure>
+
+  <p>Lessons 0009 to 0011 lived in stages 4 to 6. If they felt like they were floating, this is
+  why: they stood on stages 1 to 3 without saying so.</p>
+
+  <h2><span class="n">02</span>An event is a change, not a state</h2>
+
+  <p>MDN's definition: &ldquo;Events are things that happen in the system you are programming,
+  which the system tells you about so your code can react to them&rdquo;
+  (<a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Events">MDN</a>).
+  The word that matters is <em>happen</em>. A <code>keydown</code> says a key <em>went</em>
+  down. Nothing in the browser answers &ldquo;is Q down right now?&rdquo;</p>
+
+  <p class="with-note">If you want that answer, you keep it yourself, and that is all
+  <code>KeyState</code> is: a <code>Set</code> of key codes, added to on <code>keydown</code>
+  and removed from on <code>keyup</code> (<code>KeyState.ts:29</code>, <code>:70</code>,
+  <code>:75</code>). Think of events as deltas and state as their integral. Like any integral,
+  it is only right if you never miss a delta, which is lesson 0009's whole subject: one missing
+  <code>keyup</code> and the integral says a key is down forever.</p>
+  <p class="note">This is also why <code>KeyState</code> empties the set on
+  <code>blur</code>: once focus is gone, deltas stop arriving, so the integral can no longer be
+  trusted.</p>
+
+  <h3>What a keyboard event carries</h3>
+
+  <table>
+    <thead><tr><th>Field</th><th>Means</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td><code>code</code></td><td>which physical key, &ldquo;as opposed to the character
+      generated&rdquo; (<a href="https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/code">MDN</a>)</td>
+      <td><code>"KeyQ"</code> on any layout</td></tr>
+      <tr><td><code>key</code></td><td>what it types, &ldquo;taking into consideration the state
+      of modifier keys such as Shift as well as the keyboard locale and layout&rdquo;
+      (<a href="https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/key">MDN</a>)</td>
+      <td><code>"q"</code>, <code>"Q"</code>, or <code>"a"</code> on AZERTY</td></tr>
+      <tr><td><code>repeat</code></td><td>true when the key &ldquo;is being held down such that it
+      is automatically repeating&rdquo;
+      (<a href="https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/repeat">MDN</a>)</td>
+      <td>the second, third&hellip; keydown of one press</td></tr>
+      <tr><td><code>shiftKey</code>, <code>ctrlKey</code>, <code>altKey</code>,
+      <code>metaKey</code></td><td>which modifier keys were down at that moment</td>
+      <td>a snapshot on every event</td></tr>
+    </tbody>
+  </table>
+
+  <p>Two details that matter later. Shift is a key like any other, with its own
+  <code>keydown</code>. And pointer events carry the same four modifier flags, which is why
+  <code>Modifier.ts:14&ndash;17</code> can treat any event as a <code>ChordState</code> without
+  converting it.</p>
+
+  <h3>What a pointer event carries</h3>
+
+  <p>&ldquo;A pointer is a hardware agnostic representation of input devices (such as a mouse,
+  pen or contact point on a touch-enable surface)&rdquo;
+  (<a href="https://developer.mozilla.org/en-US/docs/Web/API/PointerEvent">MDN</a>), so one set
+  of events covers all three. The fields this app reads: <code>clientX</code> and
+  <code>clientY</code>, the position in CSS pixels from the top left of the viewport
+  (<code>coords.ts:3</code>); <code>button</code> on a press or release (0 is the left button,
+  2 the right); <code>pointerId</code>, which pointer this is; and the four modifier flags.</p>
+
+  <h2><span class="n">03</span>Events arrive between frames</h2>
+
+  <p class="with-note">Your app has a frame loop. <code>renderer.setAnimationLoop</code> sits
+  on <code>requestAnimationFrame</code>, which &ldquo;requests the browser to call a
+  user-supplied callback function before the next repaint&rdquo;, at a rate that &ldquo;will
+  generally match the display refresh rate&rdquo;
+  (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame">MDN</a>).
+  Events are not delivered inside that frame. The browser's main thread runs one job at a time,
+  and &ldquo;each job is processed completely before any other job is processed&rdquo;
+  (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Event_loop">MDN</a>). An
+  input event is one job. Your frame callback runs in the browser's rendering steps, which
+  come between jobs.</p>
+  <p class="note">If you know a game loop that polls input at the top of each frame, this is
+  the opposite arrangement: here the browser calls you whenever input happens, and your frame
+  comes round on its own schedule.</p>
+
+  <figure>
+    <svg viewBox="0 0 640 128" role="img" aria-label="A timeline with four frames at regular intervals and input events arriving irregularly between them: three in the first gap, none in the second, three in the third.">
+      <line class="dline" x1="16" y1="78" x2="628" y2="78"/>
+      <text class="dlabel" x="580" y="122">time &#8594;</text>
+
+      <rect class="dfill" x="58" y="50" width="6" height="40"/>
+      <rect class="dfill" x="218" y="50" width="6" height="40"/>
+      <rect class="dfill" x="378" y="50" width="6" height="40"/>
+      <rect class="dfill" x="538" y="50" width="6" height="40"/>
+      <text class="dlabel" x="40" y="106">frame</text>
+      <text class="dlabel" x="200" y="106">frame</text>
+      <text class="dlabel" x="360" y="106">frame</text>
+      <text class="dlabel" x="520" y="106">frame</text>
+      <text class="dlabel" x="84" y="122">&#8592; 16.7 ms at 60 Hz &#8594;</text>
+
+      <circle class="dhot" cx="100" cy="66" r="4"/>
+      <circle class="dhot" cx="135" cy="66" r="4"/>
+      <circle class="dhot" cx="180" cy="66" r="4"/>
+      <text class="dlabel" x="84" y="40">move</text>
+      <text class="dlabel" x="122" y="28">move</text>
+      <text class="dlabel" x="160" y="40">keydown</text>
+      <text class="dlabel" x="268" y="44">nothing arrives</text>
+      <circle class="dhot" cx="415" cy="66" r="4"/>
+      <circle class="dhot" cx="460" cy="66" r="4"/>
+      <circle class="dhot" cx="500" cy="66" r="4"/>
+      <text class="dlabel" x="400" y="40">keyup</text>
+      <text class="dlabel" x="442" y="28">down</text>
+      <text class="dlabel" x="486" y="40">move</text>
+    </svg>
+    <figcaption>Each dot is one job: a listener runs, start to finish. Each bar is your frame.
+    Between two frames: any number of events, including none. An illustration, not a
+    measurement.</figcaption>
+  </figure>
+
+  <p>Three consequences follow, and the rest of the series leans on all of them.</p>
+
+  <ol class="steps">
+    <li><strong>You choose push or pull.</strong> Act on the event when it arrives
+    (<em>push</em>), or write down what it changed and read that in your frame
+    (<em>pull</em>).</li>
+    <li><strong>Nothing interrupts a listener.</strong> Run-to-completion means your frame
+    never sees a half-handled event, and two listeners never interleave. The cost: a slow
+    listener delays everything, because while one job runs &ldquo;the web application is unable
+    to process user interactions&rdquo;.</li>
+    <li><strong>A move event is not every movement.</strong> Browsers may merge several pointer
+    moves into one event; <code>getCoalescedEvents()</code> &ldquo;returns a sequence of all
+    <code>PointerEvent</code> instances that were coalesced into the dispatched
+    <code>pointermove</code> event&rdquo;
+    (<a href="https://developer.mozilla.org/en-US/docs/Web/API/PointerEvent">MDN</a>). This
+    app only needs the latest position, so it never asks for them.</li>
+  </ol>
+
+  <h2><span class="n">04</span>Every listener in the app, push or pull</h2>
+
+  <table>
+    <thead><tr><th>Who</th><th>Listens on</th><th>Events</th><th>Push or pull</th></tr></thead>
+    <tbody>
+      <tr><td><code>KeyState</code></td><td>window</td><td>keydown, keyup, blur</td>
+      <td><strong>Pull.</strong> Keeps the set of held keys; the fly camera reads it every frame
+      (<code>FlyController.ts:52&ndash;71</code>)</td></tr>
+      <tr><td><code>KeyInput</code></td><td>window</td><td>keydown, keyup, blur</td>
+      <td><strong>Push</strong> for undo and the like. A held key is both: pushed at its start
+      and end, pulled every frame in between</td></tr>
+      <tr><td><code>ToolInput</code></td><td>canvas</td><td>pointer down, move, up, cancel,
+      lost capture</td><td><strong>Push.</strong> Each move updates the drag; the blocks are
+      redrawn in the next frame</td></tr>
+      <tr><td><code>FlyController</code></td><td>canvas</td><td>pointer (right button), wheel,
+      contextmenu</td><td><strong>Push</strong> for turning and the wheel; its keys come from
+      <code>KeyState</code> by pull</td></tr>
+      <tr><td>three.js <code>MapControls</code></td><td>canvas</td><td>its own pointer and wheel
+      listeners</td><td>Map camera mode only</td></tr>
+      <tr><td>Timeline dropdown</td><td>window</td><td>pointerdown, keydown</td><td>Closes the
+      list on a press elsewhere or Escape</td></tr>
+      <tr><td><code>FileBar</code></td><td>window</td><td>dragover, drop</td><td>A file dropped
+      anywhere</td></tr>
+      <tr><td>React buttons</td><td><code>onClick</code></td><td>click</td><td>Toolbar,
+      timeline, menu</td></tr>
+    </tbody>
+  </table>
+
+  <p class="with-note">The rule of thumb behind the push and pull column is Unity's, and it
+  fits every row: polling &ldquo;is usually simpler&rdquo; for input that continuously drives
+  something, like flying the camera, while events suit input that is &ldquo;less frequent and
+  directed to various different&rdquo; objects, like undo
+  (<a href="https://docs.unity3d.com/Packages/com.unity.inputsystem@1.11/manual/RespondingToActions.html">Unity</a>).</p>
+  <p class="note">On your branch, <code>KeyInput</code> is the empty shell; the row describes
+  <code>main</code>. Notice that two classes listen to the same keys on the same window. That
+  is deliberate, and the next lesson says why it works.</p>
+
+  <h2><span class="n">05</span>Check yourself</h2>
+
+  <ol class="quiz" data-label="Check">
+    <li class="q" data-answer="2">
+      <p class="prompt">Which question can the browser answer for you directly?</p>
+      <ul class="options">
+        <li>Is the Q key being held right now?</li>
+        <li>Which key went down in this event?</li>
+        <li>How long has Shift been held so far?</li>
+        <li>Which keys are down at this moment?</li>
+      </ul>
+      <p class="why">Only what changed. Every other question needs state you keep yourself, as
+      <code>KeyState</code> does.</p>
+    </li>
+    <li class="q" data-answer="4">
+      <p class="prompt">How many input events can arrive between two of your frames?</p>
+      <ul class="options">
+        <li>Exactly one, aligned with the frame</li>
+        <li>At most one, the rest are dropped</li>
+        <li>Two: one before and one after drawing</li>
+        <li>Any number of them, including none</li>
+      </ul>
+      <p class="why">Events and frames run on separate schedules. Events arrive when they
+      happen, frames when the display refreshes.</p>
+    </li>
+    <li class="q" data-answer="1">
+      <p class="prompt">The fly camera reads <code>KeyState</code> each frame instead of moving
+      on <code>keydown</code>. What does that buy?</p>
+      <ul class="options">
+        <li>Smooth motion at frame rate while held</li>
+        <li>Fewer events sent from the browser</li>
+        <li>Keys that keep working inside text fields</li>
+        <li>A held key that can never get stuck</li>
+      </ul>
+      <p class="why">A held key produces one keydown and then repeats at the system's repeat
+      rate, which is neither smooth nor tied to your frames. Reading state every frame moves the
+      camera by speed &times; <code>dt</code>. It can still get stuck: that is what
+      <code>blur</code> handling is for.</p>
+    </li>
+    <li class="q" data-answer="3">
+      <p class="prompt"><code>KeyState</code>'s set of held keys goes wrong when&hellip;</p>
+      <ul class="options">
+        <li>two keys are pressed within one frame</li>
+        <li>a key is held for more than a second</li>
+        <li>a keyup for a held key never arrives</li>
+        <li>auto-repeat sends more keydowns for it</li>
+      </ul>
+      <p class="why">A missed delta. Repeats are harmless, since adding a code to a set twice
+      changes nothing, and two keys in one frame are just two jobs.</p>
+    </li>
+  </ol>
+
+  <h2><span class="n">06</span>Say it aloud</h2>
+
+  <p><strong>Explain the difference between an event and state, using <code>KeyState</code>
+  as the example, and say why the camera pulls while undo is pushed.</strong></p>
+
+  <details class="hint">
+    <summary>One way to say it</summary>
+    <p>&ldquo;The browser only tells me what changed: a key went down, a key came up. If I want
+    to know what is held, I have to integrate those changes myself, which is what
+    <code>KeyState</code>'s set is, and it is only right if I never miss a keyup. The camera
+    moves continuously while a key is held, so it reads that state every frame and moves by
+    speed times frame time. Undo happens once per press, so it acts on the keydown itself.
+    Continuous input pulls; discrete input is pushed.&rdquo;</p>
+  </details>
+
+  <h2><span class="n">07</span>Watch this next</h2>
+
+  <p><a href="https://www.youtube.com/watch?v=cCOL7MC4Pl0">Jake Archibald, &ldquo;In The
+  Loop&rdquo;</a>, JSConf.Asia 2018, about 35 minutes. The clearest account there is of how
+  tasks, <code>requestAnimationFrame</code> and rendering share the browser's main thread.
+  Section 03 of this lesson is a one-paragraph summary of it. Watch for the point where he
+  puts rendering and tasks on opposite sides of the loop; your frame and your listeners live
+  on those two sides.</p>
+
+  <h2 id="next"><span class="n">08</span>Next</h2>
+
+  <div class="nextup">
+    <p><strong>0013, where an event goes.</strong> Stage 2 in depth. When a key goes down,
+    which element receives it, and why? What happens on the way (capture and bubbling), what
+    the browser does afterwards unless told not to (default actions), and why
+    <code>KeyInput</code> listens on the window while <code>ToolInput</code> listens on the
+    canvas.</p>
+  </div>
+
+  <div class="ask">
+    <p><strong>Ask me.</strong> This series exists because something was missing, so tell me
+    after this lesson where it clicked and where it still floats. That decides how fast 0013
+    goes. Any question is fair, however basic it seems.</p>
+  </div>
+
+  <p class="srcline" style="margin-top:3rem">
+    <a href="../reference/input-path.html">Input cheat sheet</a> &middot;
+    <a href="0011-build-keyboard-actions.html">0011 The task list</a> &middot;
+    <a href="../GLOSSARY.md">Glossary</a>
+  </p>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>
