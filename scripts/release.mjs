@@ -51,7 +51,9 @@ let tree;
 try {
   const env = { GIT_INDEX_FILE: join(scratch, "index") };
   git(["read-tree", source], env);
-  git(["rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--", ...EXCLUDED], env);
+  // --force: the throwaway index matches neither HEAD nor the working tree, and git rm would
+  // otherwise refuse, taking it for staged work about to be lost.
+  git(["rm", "-r", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", ...EXCLUDED], env);
   tree = git(["write-tree"], env);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
