@@ -127,6 +127,7 @@ development launchers in plain Node (no build step, no dependencies).
 | `crates/server/src/save.rs` | `pack` and `unpack`: a save file's bytes in and out. Knows only `Doc` and `AssetStore`, so it could move to a crate of its own unchanged if a tool outside the server ever has to read a save |
 | `crates/desktop/` | Umpire desktop app (Tauri; its docs call this folder `src-tauri`). Runs no server until the umpire clicks Host Game, which calls the `host_game` command: it binds port 7878 before answering, so a port already taken comes back to the menu as an error, and once the server runs it answers at once, so a reloaded window rejoins its game. The server then runs in-process for as long as the app does |
 | `scripts/tauri-pair.mjs` | `npm run tauri:pair`: two `tauri dev` processes sharing one Vite server. The second is given, through `--config`, no `beforeDevCommand` and a window titled "Kriegsspiel (2)", and starts once Vite is up. Refuses to start if port 1420 is already taken |
+| `scripts/release.mjs` | `npm run release`: one commit on `main` whose tree is `develop`'s minus the AI and lesson files (`EXCLUDED` in the script), through a temporary index, so the working tree is untouched. `--dry` lists the changes. Refuses to run with `main` checked out, and never pushes |
 
 Client dependencies go in `client/package.json` (`npm install <pkg> -w client`); the root
 `package.json` holds only the Tauri CLI. The Tauri CLI finds `crates/desktop/tauri.conf.json`
@@ -138,6 +139,7 @@ Commands, from the repository root:
 |---|---|
 | `npm run tauri dev` | Desktop app with the embedded server and hot reload. In debug builds on macOS, Cmd+R (Develop > Reload) reloads the window |
 | `npm run tauri:pair` | Two desktop apps on one machine: host in one and join from the other, to try out what umpires see of each other. Both load the one Vite server, so client changes reload in both; a Rust change restarts both, back on the menu with nothing hosted |
+| `npm run release` | Release `develop` to `main` (see Branches). Add `-- --dry` to see what would change |
 | `npm run server` and `npm run dev` | Standalone server plus the client at `http://localhost:1420`, for working in a browser. Click Join Game: only the desktop app can host |
 | `npm run build` | Typecheck and build the client |
 | `cargo test -p kriegsspiel-server` | Server and model tests; also regenerates `client/src/bindings/` |
@@ -160,6 +162,14 @@ Alongside the socket, the same port serves what a socket is the wrong tool for:
 whole game as one file, and `POST /load` to replace it. An image is uploaded as a binary
 WebSocket message, answered only if refused (`assetRejected`); the command that uses it
 follows as its own message, which needs no reply to wait for because a socket keeps order.
+
+## Branches
+
+`develop` is where work happens: branch from it, and squash-merge back into it. `main` is
+the production branch and holds no AI or lesson files (`CLAUDE.md`, `GLOSSARY.md`,
+`docs/adr/`, `docs/agents/`, `.scratch/`, `.claude/`). Nothing is committed to `main` directly or
+merged into it; `npm run release` adds one commit per release. Learning exercises live on
+`learn/*` branches made from `develop`.
 
 ## Decisions
 
