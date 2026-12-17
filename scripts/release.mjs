@@ -17,7 +17,14 @@ import { fileURLToPath } from "node:url";
 const SOURCE = "develop";
 const TARGET = "main";
 /** Kept on develop only. Folders end in a slash. */
-const EXCLUDED = [".claude/", ".scratch/", "CLAUDE.md", "GLOSSARY.md", "docs/adr/", "docs/agents/"];
+const EXCLUDED = [
+  ".claude/",
+  ".scratch/",
+  "CLAUDE.md",
+  "GLOSSARY.md",
+  "docs/adr/",
+  "docs/agents/",
+];
 /** The trailer that records which develop commit a release came from. */
 const TRAILER = "Released-From";
 
@@ -39,7 +46,9 @@ function fail(message) {
 
 // Moving main under a checkout of main would leave that checkout's files out of step.
 if (git(["branch", "--show-current"]) === TARGET) {
-  fail(`switch off ${TARGET} first: this moves ${TARGET} without touching the working tree`);
+  fail(
+    `switch off ${TARGET} first: this moves ${TARGET} without touching the working tree`,
+  );
 }
 
 const source = git(["rev-parse", "--verify", `${SOURCE}^{commit}`]);
@@ -53,29 +62,44 @@ try {
   git(["read-tree", source], env);
   // --force: the throwaway index matches neither HEAD nor the working tree, and git rm would
   // otherwise refuse, taking it for staged work about to be lost.
-  git(["rm", "-r", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", ...EXCLUDED], env);
+  git(
+    [
+      "rm",
+      "-r",
+      "--cached",
+      "--force",
+      "--quiet",
+      "--ignore-unmatch",
+      "--",
+      ...EXCLUDED,
+    ],
+    env,
+  );
   tree = git(["write-tree"], env);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
 
 if (tree === git(["rev-parse", `${target}^{tree}`])) {
-  console.log(`release: ${TARGET} already matches ${SOURCE}; nothing to release`);
+  console.log(
+    `release: ${TARGET} already matches ${SOURCE}; nothing to release`,
+  );
   process.exit(0);
 }
 
 // The develop commits since the last release, for the message. Before the first release
 // there is no trailer to start from, so the list is left out rather than spanning all history.
-const last = git(["log", "-1", `--format=%(trailers:key=${TRAILER},valueonly)`, target]);
+const last = git([
+  "log",
+  "-1",
+  `--format=%(trailers:key=${TRAILER},valueonly)`,
+  target,
+]);
 const changes = last
   ? git(["log", "--reverse", "--format=- %s", `${last}..${source}`])
   : "";
 const short = git(["rev-parse", "--short", source]);
-const message = [
-  `Release ${SOURCE} ${short}`,
-  changes,
-  `${TRAILER}: ${source}`,
-]
+const message = [`Release ${SOURCE} ${short}`, changes, `${TRAILER}: ${source}`]
   .filter(Boolean)
   .join("\n\n");
 
@@ -87,7 +111,16 @@ if (dry) {
 
 const commit = git(["commit-tree", tree, "-p", target, "-m", message]);
 // Names the old value, so a main that moved since it was read is refused, not overwritten.
-git(["update-ref", "-m", `release: ${SOURCE} ${short}`, `refs/heads/${TARGET}`, commit, target]);
+git([
+  "update-ref",
+  "-m",
+  `release: ${SOURCE} ${short}`,
+  `refs/heads/${TARGET}`,
+  commit,
+  target,
+]);
 
 console.log(message);
-console.log(`\nrelease: ${TARGET} is now ${commit.slice(0, 7)}. Check it, then: git push origin ${TARGET}`);
+console.log(
+  `\nrelease: ${TARGET} is now ${commit.slice(0, 7)}. Check it, then: git push origin ${TARGET}`,
+);

@@ -9,7 +9,8 @@ export function isTextInput(target: EventTarget | null): boolean {
 }
 
 /** Controls the browser presses with Enter or Space while they have focus. */
-const ACTIVATED_BY_KEY = 'button, summary, a[href], [role="button"], [role="option"]';
+const ACTIVATED_BY_KEY =
+  'button, summary, a[href], [role="button"], [role="option"]';
 
 /**
  * True when a key press belongs to the control it happened in rather than to the editor:

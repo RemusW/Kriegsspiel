@@ -68,7 +68,9 @@ export function addOutlineNormals(geometry: BufferGeometry) {
 
   const out = new Float32Array(position.count * 3);
   for (let i = 0; i < position.count; i++) {
-    n.copy(sums.get(key(i))!).normalize().toArray(out, i * 3);
+    n.copy(sums.get(key(i))!)
+      .normalize()
+      .toArray(out, i * 3);
   }
   geometry.setAttribute("outlineNormal", new BufferAttribute(out, 3));
 }

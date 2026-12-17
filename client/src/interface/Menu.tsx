@@ -35,12 +35,7 @@ interface MenuPanelProps {
   notice?: string | null;
 }
 
-function MenuPanel({
-  onHost,
-  onJoin,
-  onSettings,
-  notice,
-}: MenuPanelProps) {
+function MenuPanel({ onHost, onJoin, onSettings, notice }: MenuPanelProps) {
   return (
     <div className={styles.backdrop}>
       <div className={styles.menu}>

@@ -30,9 +30,7 @@ export default function App() {
     <div className="app">
       <canvas ref={canvasRef} className="editor" />
       {screen === "menu" ? (
-        <Menu
-          onEnterGame={() => setScreen("game")}
-        />
+        <Menu onEnterGame={() => setScreen("game")} />
       ) : (
         <GameScreen />
       )}

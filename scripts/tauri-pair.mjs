@@ -14,9 +14,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const DEV_PORT = 1420; // devUrl in crates/desktop/tauri.conf.json
 const root = fileURLToPath(new URL("..", import.meta.url));
-const tauriCli = fileURLToPath(new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url));
+const tauriCli = fileURLToPath(
+  new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url),
+);
 const config = JSON.parse(
-  readFileSync(new URL("../crates/desktop/tauri.conf.json", import.meta.url), "utf8"),
+  readFileSync(
+    new URL("../crates/desktop/tauri.conf.json", import.meta.url),
+    "utf8",
+  ),
 );
 
 function listening(port) {
@@ -33,12 +38,17 @@ function listening(port) {
 // Run through Node rather than a shell, so the JSON passed to `--config` arrives intact on
 // every platform.
 function tauriDev(args = []) {
-  return spawn(process.execPath, [tauriCli, "dev", ...args], { cwd: root, stdio: "inherit" });
+  return spawn(process.execPath, [tauriCli, "dev", ...args], {
+    cwd: root,
+    stdio: "inherit",
+  });
 }
 
 if (await listening(DEV_PORT)) {
   // The first app's Vite would fail to start, and both windows would load whatever holds it.
-  console.error(`[tauri:pair] Port ${DEV_PORT} is in use. Stop the dev server holding it first.`);
+  console.error(
+    `[tauri:pair] Port ${DEV_PORT} is in use. Stop the dev server holding it first.`,
+  );
   process.exit(1);
 }
 
@@ -68,7 +78,9 @@ while (!(await listening(DEV_PORT))) {
 const [window] = config.app.windows;
 const overrides = {
   build: { beforeDevCommand: null },
-  app: { windows: [{ ...window, title: `${window.title} (2)`, x: 120, y: 120 }] },
+  app: {
+    windows: [{ ...window, title: `${window.title} (2)`, x: 120, y: 120 }],
+  },
 };
 second = tauriDev(["--config", JSON.stringify(overrides)]);
 second.on("exit", () => {
