@@ -38,11 +38,14 @@ cargo test -p kriegsspiel-server   # server and model tests
 
 ## Roadmap
 
-- [ ] Editor: spawn, select, move, rotate and resize units; undo/redo; box and lasso select
-- [ ] Turn recording and stepping through past turns
-- [ ] Self-contained save files with embedded map and unit images
-- [ ] Screenshots of the full view or a selected area
-- [ ] Network play with per-side views, joined by lobby code
-- [ ] Chat tied to turns
-- [ ] Terrain from baked heightmaps, with placed models
-- [ ] Installers for Windows, Linux and Mac
+1. Done: project scaffold (client, server library crate, Tauri shell embedding it, shared
+   message types).
+2. Done: document model with tests.
+3. Editor basics: camera, map plane, units, select/move, undo, turns, screenshot, save/open
+   with embedded images.
+4. Server and lobby: authoritative board, per-side filtered views, players joining on the
+   same network first; then the relay and join-by-code over the internet.
+5. Installers for Windows, Linux and Mac; Docker deployment of the relay.
+6. Presence for umpires: live cursors, selections and drags.
+7. Team messages, held until the turn ends.
+8. Terrain: heightmap geometry, custom TSL shader, map baking, placed models.
