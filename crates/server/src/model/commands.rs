@@ -1,9 +1,6 @@
-//! Applying an umpire's command to the document: the checks that decide whether it is
-//! applied or refused, and what it changes.
+//! [`Doc::apply`]: checks a command and applies or refuses it.
 //!
-//! This is an `impl Doc` block of its own. Being a child of `model`, it can use `Doc`'s
-//! private edit, undo and turn methods, which nothing outside `model` can: from outside,
-//! the board, the turns and each umpire's view change only through [`Doc::apply`].
+//! A child of `model`, so it can call `Doc`'s private edit, undo and turn methods.
 
 use std::fmt;
 
@@ -22,30 +19,26 @@ const MAX_SCALE: f32 = 4.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub enum Outcome {
-    /// It changed the live board or the turn list, which are part of every umpire's view.
+    /// The live board or the turn list changed, which every umpire sees.
     Changed,
-    /// It changed only which turn this umpire is looking at.
+    /// Only the turn this umpire is viewing changed.
     ViewChanged,
-    /// It was refused and changed nothing.
     Refused(Refusal),
-    /// There was nothing to do: an undo or redo with an empty history.
+    /// An undo or redo with an empty history.
     Unchanged,
 }
 
 /// Why a command was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A position or rotation that is not finite, or a scale outside the allowed range.
+    /// A non-finite value, or a scale out of range.
     InvalidValue,
-    /// None of the units or maps it names are on the live board.
+    /// Nothing it names is on the live board.
     NotOnBoard,
-    /// It names an image that was never uploaded.
     UnknownImage,
-    /// The umpire is viewing a recorded turn, which is read-only.
+    /// A recorded turn is read-only.
     ViewingTurn,
-    /// A restore, while the umpire is not viewing a turn.
     NotViewingTurn,
-    /// The turn asked for does not exist.
     NoSuchTurn,
 }
 
@@ -63,9 +56,8 @@ impl fmt::Display for Refusal {
 }
 
 impl Doc {
-    /// Apply one umpire's command, or refuse it whole. `assets` is read-only: a command may
-    /// only name an image that has already been uploaded. `now` (milliseconds since the Unix
-    /// epoch) stamps a recorded turn.
+    /// Apply one umpire's command, or refuse it whole. `now` (ms since the Unix epoch) stamps
+    /// a recorded turn.
     pub fn apply(
         &mut self,
         umpire: UmpireId,
@@ -100,20 +92,18 @@ impl Doc {
                     }
                 }))
             }
-            // Each umpire has their own history, so an undo needs no checking: it can only take
-            // back something this umpire did.
+            // An umpire can only undo their own edits, so there is nothing to check.
             ClientMessage::Undo => stepped(self.undo(umpire)),
             ClientMessage::Redo => stepped(self.redo(umpire)),
             ClientMessage::RecordTurn => {
-                // The board that would be recorded is not the one this umpire is looking at.
+                // The board it would record is not the one this umpire sees.
                 if self.viewing(umpire).is_some() {
                     return Outcome::Refused(Refusal::ViewingTurn);
                 }
                 self.record_turn(now);
                 Outcome::Changed
             }
-            // Even a step that goes nowhere is a view change: the umpire's client is showing
-            // a timeline and must be told what it is really looking at.
+            // Even a step that goes nowhere: the client must learn where its timeline is.
             ClientMessage::StepTurn { forward } => {
                 self.step_turn(umpire, forward);
                 Outcome::ViewChanged
@@ -126,7 +116,7 @@ impl Doc {
                 }
             }
             ClientMessage::RestoreTurn => {
-                // Restoring leaves the turn view first, so the edit itself cannot be refused.
+                // Restoring leaves the turn view first, so the edit cannot be refused.
                 if self.restore_viewed_turn(umpire) {
                     Outcome::Changed
                 } else {
@@ -134,7 +124,7 @@ impl Doc {
                 }
             }
             ClientMessage::AddMap { asset } => {
-                // The image's own size decides the map's shape.
+                // The map takes the image's shape.
                 let Some(image) = assets.get(&asset) else {
                     return Outcome::Refused(Refusal::UnknownImage);
                 };
@@ -190,7 +180,6 @@ fn finite(pos: &[f32; 2]) -> bool {
     pos.iter().all(|v| v.is_finite())
 }
 
-/// Every value is finite, and the scale is within the allowed range.
 fn valid_placement(p: &Placement) -> bool {
     let pos_ok = p.pos.as_ref().is_none_or(finite);
     let rot_ok = p.rot.is_none_or(f32::is_finite);
@@ -199,22 +188,19 @@ fn valid_placement(p: &Placement) -> bool {
     pos_ok && rot_ok && scale_ok
 }
 
-/// Whether any of these units is still on the live board. Another umpire may have removed
-/// them mid-drag: the rest still change, but with nothing left to change the command is
-/// refused rather than counted as a change for everyone.
+/// Another umpire may have removed some of them mid-drag. With none left, the command is
+/// refused.
 fn any_unit_on(board: &Board, ids: impl IntoIterator<Item = u64>) -> bool {
     ids.into_iter()
         .any(|id| board.pawns.iter().any(|unit| unit.id == id))
 }
 
-/// Whether any of these maps is still on the live board, for the same reason as units.
 fn any_map_on(board: &Board, ids: &[u64]) -> bool {
     board.maps.iter().any(|map| ids.contains(&map.id))
 }
 
-/// Whether an image a command names can be used: either it is already in the store, or the
-/// command is clearing the image. A board that named an image the store does not hold would
-/// save to a file that could not be loaded back.
+/// `None` clears the image. A board naming an image the store lacks would save to a file
+/// that cannot be loaded.
 fn known_image(assets: &AssetStore, asset: &Option<AssetId>) -> bool {
     asset.as_ref().is_none_or(|id| assets.contains(id))
 }
@@ -302,7 +288,6 @@ mod tests {
         assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 6.0]);
         assert_eq!(doc.board().pawns[1].pawn.pos, [-2.0, 3.0]);
 
-        // One drag is one undo step, however many units it moved.
         assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Outcome::Changed);
         assert_eq!(doc.board().pawns[0].pawn.pos, [0.0, 0.0]);
         assert_eq!(doc.board().pawns[1].pawn.pos, [1.0, 1.0]);
@@ -370,7 +355,7 @@ mod tests {
         assert_eq!((a.pos, a.rot, a.scale), ([2.0, 3.0], 0.5, 1.0));
         assert_eq!((b.pos, b.rot, b.scale), ([1.0, 1.0], 0.0, 2.0));
 
-        // Rotating a formation moves and turns its units in one undo step.
+        // One undo step for the lot, as when rotating a formation.
         assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Outcome::Changed);
         let [a, b] = [&doc.board().pawns[0].pawn, &doc.board().pawns[1].pawn];
         assert_eq!((a.pos, a.rot), ([0.0, 0.0], 0.0));
@@ -430,7 +415,6 @@ mod tests {
         let _ = apply(&mut doc, 0, move_to(&[(0, [5.0, 6.0])]));
         let _ = apply(&mut doc, 1, move_to(&[(1, [7.0, 8.0])]));
 
-        // Umpire 1 undoing leaves umpire 0's move where it is.
         assert_eq!(apply(&mut doc, 1, ClientMessage::Undo), Outcome::Changed);
         assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 6.0]);
         assert_eq!(doc.board().pawns[1].pawn.pos, [1.0, 1.0]);
@@ -442,8 +426,7 @@ mod tests {
         let _ = apply(&mut doc, 0, move_to(&[(0, [5.0, 6.0])]));
         let _ = apply(&mut doc, 1, move_to(&[(0, [7.0, 8.0])]));
 
-        // Umpire 1 has moved the unit since, so umpire 0's undo skips it. It is still a
-        // change, not a refusal: an undo that is partly skipped can still change the board.
+        // Umpire 1 moved the unit since, so the undo skips it, but that is not a refusal.
         assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Outcome::Changed);
         assert_eq!(doc.board().pawns[0].pawn.pos, [7.0, 8.0]);
     }
@@ -451,12 +434,11 @@ mod tests {
     #[test]
     fn an_edit_that_changes_nothing_is_still_a_change() {
         let mut doc = two_units();
-        // Telling it apart would mean comparing boards; answering everyone costs a snapshot.
         assert_eq!(
             apply(&mut doc, 0, move_to(&[(0, [0.0, 0.0])])),
             Outcome::Changed
         );
-        // But it leaves nothing to undo.
+        // Nothing is recorded to undo.
         assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Outcome::Unchanged);
     }
 
@@ -525,7 +507,6 @@ mod tests {
         let _ = apply(&mut doc, 0, ClientMessage::RecordTurn);
         let _ = apply(&mut doc, 0, move_to(&[(0, [5.0, 5.0])]));
 
-        // Back from the live board goes to the last turn, which that umpire alone sees.
         assert_eq!(
             apply(&mut doc, 0, ClientMessage::StepTurn { forward: false }),
             Outcome::ViewChanged
@@ -535,7 +516,6 @@ mod tests {
         assert_eq!(doc.shown(0).pawns[0].pawn.pos, [0.0, 0.0]);
         assert_eq!(doc.shown(1).pawns[0].pawn.pos, [5.0, 5.0]);
 
-        // Forward past the last turn returns to the live board.
         let _ = apply(&mut doc, 0, ClientMessage::StepTurn { forward: true });
         assert_eq!(doc.viewing(0), None);
     }
@@ -582,7 +562,6 @@ mod tests {
         assert_eq!(doc.viewing(0), None, "back on the live board");
         assert_eq!(doc.board().pawns[0].pawn.pos, [0.0, 0.0]);
 
-        // A restore made by mistake is taken back like any other edit.
         assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Outcome::Changed);
         assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 5.0]);
     }
@@ -618,12 +597,10 @@ mod tests {
             "and it is laid clear of the first"
         );
 
-        // Undo puts the table back as it was, like any other edit.
         assert_eq!(apply(&mut doc, ClientMessage::Undo), Outcome::Changed);
         assert_eq!(doc.board().maps.len(), 1);
         assert_eq!(apply(&mut doc, ClientMessage::Redo), Outcome::Changed);
 
-        // And a map can be taken off again, in one step for the lot.
         let ids: Vec<u64> = doc.board().maps.iter().map(|m| m.id).collect();
         let remove = ClientMessage::RemoveMaps { maps: ids };
         assert_eq!(apply(&mut doc, remove), Outcome::Changed);

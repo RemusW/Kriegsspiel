@@ -8,8 +8,8 @@
 //! old values back only where the board still holds the values that step left, so later
 //! changes by other umpires are kept.
 //!
-//! From outside this module, the board, the turns and each umpire's view change only through
-//! [`Doc::apply`], in `commands`.
+//! Outside this module, a document changes only through [`Doc::apply`] and
+//! [`Doc::forget_umpire`].
 
 mod commands;
 
@@ -194,22 +194,19 @@ impl Board {
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
     pub board: Board,
-    /// Milliseconds since the Unix epoch. The caller supplies it, so the document needs no
-    /// clock of its own and its tests stay deterministic.
+    /// Milliseconds since the Unix epoch, supplied by the caller so the document reads no
+    /// clock.
     pub recorded_at: u64,
 }
 
 /// The outcome of an undo or redo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
-    /// There was nothing to undo or redo.
     Empty,
-    /// The umpire is viewing a recorded turn, which is read-only. Nothing changed.
+    /// The umpire is viewing a recorded turn. Nothing changed.
     ReadOnly,
-    /// The whole step was applied.
     Applied,
-    /// Some or all of the step was skipped because another umpire has changed the same
-    /// things since.
+    /// Parts another umpire has changed since were skipped.
     Partial,
 }
 
@@ -232,8 +229,7 @@ struct Umpire {
 }
 
 impl Doc {
-    /// A document holding this board and these turns, with no umpire's history in it: what
-    /// it starts from is not an edit anyone can take back.
+    /// With no undo history: what a document starts from cannot be undone.
     pub fn new(board: Board, turns: Vec<Turn>) -> Self {
         Self {
             board,
@@ -242,7 +238,7 @@ impl Doc {
         }
     }
 
-    /// A document with four fixed units on the live board.
+    /// Four fixed units on the live board.
     pub fn demo() -> Self {
         let mut board = Board::default();
         board.spawn(UnitKind::Infantry, Side::Blue, [-15.0, -5.0]);
@@ -257,7 +253,7 @@ impl Doc {
         &self.board
     }
 
-    /// The recorded turns, oldest first.
+    /// Oldest first.
     pub fn turns(&self) -> &[Turn] {
         &self.turns
     }
@@ -275,22 +271,16 @@ impl Doc {
         self.umpires.get(&umpire).and_then(|u| u.viewing)
     }
 
-    /// Drop everything the document keeps for one umpire: both history stacks and the turn
-    /// they were viewing. Not an edit, and no client's view names an umpire, so this changes
-    /// nothing anyone can see.
+    /// Drop this umpire's history and turn view. Not an edit, and no client can see it.
     ///
-    /// Losing a connection is meant to lose the history with it, so this is how that rule is
-    /// kept rather than a tidy-up: an umpire who reconnects and presents the same id must not
-    /// inherit the stack they left behind. Undo covers what this umpire did while connected,
-    /// which is why it is also absent from a save and cleared by a load. It is not part of
-    /// the game.
+    /// History lasts only as long as the connection (ADR 0018): an umpire who reconnects with
+    /// the same id must not inherit the stack they left behind.
     pub fn forget_umpire(&mut self, umpire: UmpireId) {
         self.umpires.remove(&umpire);
     }
 
-    /// Apply one umpire's change to the live board as a single undo step for that umpire.
-    /// Clears that umpire's redo, not anyone else's. Refused, returning false, while the
-    /// umpire is viewing a recorded turn.
+    /// Apply a change to the live board as one undo step for this umpire, clearing only their
+    /// redo. Refused, returning false, while they view a recorded turn.
     fn edit(&mut self, umpire: UmpireId, change: impl FnOnce(&mut Board)) -> bool {
         if self.viewing(umpire).is_some() {
             return false;
@@ -355,8 +345,7 @@ impl Doc {
         }
     }
 
-    /// Record the live board as a new turn, stamped with `recorded_at` (milliseconds since
-    /// the Unix epoch). Returns the number of recorded turns.
+    /// Record the live board as a new turn. Returns the number of recorded turns.
     fn record_turn(&mut self, recorded_at: u64) -> usize {
         self.turns.push(Turn {
             board: self.board.clone(),
@@ -379,8 +368,8 @@ impl Doc {
         };
     }
 
-    /// Show this umpire one recorded turn, or the live board with `None`. Refused, returning
-    /// false, for a turn that does not exist; the view is then left as it was.
+    /// Show this umpire a recorded turn, or the live board with `None`. Refused, returning
+    /// false and leaving the view alone, for a turn that does not exist.
     fn view_turn(&mut self, umpire: UmpireId, turn: Option<usize>) -> bool {
         if turn.is_some_and(|i| i >= self.turns.len()) {
             return false;

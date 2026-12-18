@@ -112,12 +112,8 @@ impl Game {
         self.doc.write().await.forget_umpire(umpire);
     }
 
-    /// Parse and apply one message from a client, and return who must be told. Wakes every
-    /// connection when the live board changed; otherwise the caller sends the board this
-    /// umpire alone needs.
-    ///
-    /// `processed` is the connection's last command number dealt with. It is raised to this
-    /// command's number once the command's change, if any, is in the document.
+    /// Parse and apply one command, and return who must be sent a board. `processed` is
+    /// raised to the command's number once its change, if any, is in the document.
     async fn receive(&self, umpire: UmpireId, processed: &mut Seq, text: &str) -> Effect {
         let Received { seq, command } = match Received::parse(text) {
             Ok(received) => received,
@@ -127,9 +123,7 @@ impl Game {
             }
         };
         if seq <= *processed {
-            // A client numbers its commands upwards from 1 on each connection, so this is a
-            // client bug. Answering it would lower the number and unsettle edits already
-            // settled.
+            // A client bug. Answering would lower the number and unsettle settled edits.
             eprintln!(
                 "ignoring command {seq} from umpire {umpire}: it does not follow {}",
                 *processed
@@ -140,8 +134,7 @@ impl Game {
             Ok(message) => message,
             Err(err) => {
                 eprintln!("refusing malformed command {seq} from umpire {umpire}: {err}");
-                // It changed nothing, but the sender is showing an edit for it until a board
-                // carrying its number arrives.
+                // The sender shows a pending edit for it until a board carries its number.
                 *processed = seq;
                 return Effect::Me;
             }
@@ -154,24 +147,19 @@ impl Game {
         };
         *processed = seq;
         if let Outcome::Refused(reason) = outcome {
-            // A snapshot cannot carry a reason, so the server's output is the only place a
-            // refusal is visible.
+            // A snapshot carries no reason, so the log is the only record of it.
             eprintln!("refused command {seq} from umpire {umpire}: {reason}");
         }
         let effect = Effect::from(outcome);
         if effect == Effect::Everyone {
-            // Unlike `send`, this does not fail when no connection is listening. It wakes this
-            // connection too, which is how the sender gets its own board.
+            // Wakes this connection too: that is how the sender gets its board.
             self.changed.send_replace(());
         }
         effect
     }
 
-    /// This umpire's view of the document, saying which of their commands it reflects.
-    ///
-    /// Everything in it is taken under one read, so the board and the turn it came from
-    /// cannot disagree, and the lock is released before anything is sent: a slow client must
-    /// never hold it.
+    /// This umpire's view, taken under one read so the board and turns agree. The lock is
+    /// released before sending: a slow client must never hold it.
     async fn snapshot(&self, umpire: UmpireId, processed: Seq) -> ServerMessage {
         let doc = self.doc.read().await;
         ServerMessage::Snapshot {
@@ -182,8 +170,7 @@ impl Game {
         }
     }
 
-    /// Send this umpire their [`snapshot`](Self::snapshot). Fails once the connection has
-    /// closed.
+    /// Fails once the connection has closed.
     async fn send_view(
         &self,
         socket: &mut WebSocket,
@@ -213,12 +200,9 @@ async fn send(socket: &mut WebSocket, message: &ServerMessage) -> Result<(), axu
 /// Who has to be sent a board after a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Nothing changed and nobody needs telling.
     None,
-    /// Only the umpire who sent the command: their view changed, or it was refused and their
-    /// client is showing an edit that never happened.
+    /// Only the umpire who sent the command.
     Me,
-    /// The live board changed, so every connection needs its own view again.
     Everyone,
 }
 
@@ -227,17 +211,15 @@ impl From<Outcome> for Effect {
         match outcome {
             Outcome::Changed => Effect::Everyone,
             Outcome::ViewChanged => Effect::Me,
-            // The sender's client is showing a pending edit for the command until a board
-            // carrying its number arrives (ADR 0024), so a refusal is always answered.
+            // The sender shows a pending edit until a board acknowledges it (ADR 0024).
             Outcome::Refused(_) => Effect::Me,
-            // Undo and redo leave no pending edit, so with nothing done nobody needs telling.
+            // Undo and redo leave no pending edit.
             Outcome::Unchanged => Effect::None,
         }
     }
 }
 
-/// Wall-clock milliseconds since the Unix epoch, for stamping a recorded turn. A clock set
-/// before 1970 stamps it 0 rather than failing the command.
+/// A clock set before 1970 stamps 0 rather than failing the command.
 fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -514,7 +496,6 @@ mod tests {
         // The recorded boards stay on the server.
         assert!(json["turns"][0]["board"].is_null());
 
-        // Another umpire sees the same turn list from the live board.
         let other = serde_json::to_value(game.snapshot(1, 0).await).unwrap();
         assert!(other["viewing"].is_null());
         assert_eq!(other["turns"], json["turns"]);
