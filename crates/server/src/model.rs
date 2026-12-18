@@ -7,6 +7,11 @@
 //! An undo step records every unit and map it touched before and after. Undoing writes the
 //! old values back only where the board still holds the values that step left, so later
 //! changes by other umpires are kept.
+//!
+//! Outside this module, a document changes only through [`Doc::apply`] and
+//! [`Doc::forget_umpire`].
+
+mod commands;
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,12 +20,10 @@ use ts_rs::TS;
 
 use crate::assets::AssetId;
 
+pub use commands::{Outcome, Refusal};
+
 /// Undo steps kept per umpire.
 const UNDO_LIMIT: usize = 200;
-
-/// The smallest and largest `Pawn::scale` a command may set.
-pub const MIN_SCALE: f32 = 0.25;
-pub const MAX_SCALE: f32 = 4.0;
 
 /// World width a map image is given as it is laid on the table. Its depth follows the
 /// image's own aspect ratio, so the width is the only thing that has to be chosen. Matches
@@ -191,31 +194,28 @@ impl Board {
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
     pub board: Board,
-    /// Milliseconds since the Unix epoch. The caller supplies it, so the document needs no
-    /// clock of its own and its tests stay deterministic.
+    /// Milliseconds since the Unix epoch, supplied by the caller so the document reads no
+    /// clock.
     pub recorded_at: u64,
 }
 
 /// The outcome of an undo or redo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    /// There was nothing to undo or redo.
+enum Step {
     Empty,
-    /// The umpire is viewing a recorded turn, which is read-only. Nothing changed.
+    /// The umpire is viewing a recorded turn. Nothing changed.
     ReadOnly,
-    /// The whole step was applied.
     Applied,
-    /// Some or all of the step was skipped because another umpire has changed the same
-    /// things since.
+    /// Parts another umpire has changed since were skipped.
     Partial,
 }
 
 /// The live board, the recorded turns, and each umpire's history and view.
 #[derive(Debug, Default)]
 pub struct Doc {
-    /// The live board. Change it through [`Doc::edit`] so the change can be undone.
-    pub board: Board,
-    pub turns: Vec<Turn>,
+    /// The live board. Change it through `edit` so the change can be undone.
+    board: Board,
+    turns: Vec<Turn>,
     umpires: HashMap<UmpireId, Umpire>,
 }
 
@@ -229,6 +229,35 @@ struct Umpire {
 }
 
 impl Doc {
+    /// With no undo history: what a document starts from cannot be undone.
+    pub fn new(board: Board, turns: Vec<Turn>) -> Self {
+        Self {
+            board,
+            turns,
+            umpires: HashMap::new(),
+        }
+    }
+
+    /// Four fixed units on the live board.
+    pub fn demo() -> Self {
+        let mut board = Board::default();
+        board.spawn(UnitKind::Infantry, Side::Blue, [-15.0, -5.0]);
+        board.spawn(UnitKind::Cavalry, Side::Blue, [-5.0, 5.0]);
+        board.spawn(UnitKind::Artillery, Side::Red, [10.0, 0.0]);
+        board.spawn(UnitKind::Infantry, Side::Red, [20.0, 10.0]);
+        Self::new(board, Vec::new())
+    }
+
+    /// The live board.
+    pub fn board(&self) -> &Board {
+        &self.board
+    }
+
+    /// Oldest first.
+    pub fn turns(&self) -> &[Turn] {
+        &self.turns
+    }
+
     /// What this umpire should see: the recorded turn they are viewing, or the live board.
     pub fn shown(&self, umpire: UmpireId) -> &Board {
         match self.viewing(umpire) {
@@ -242,23 +271,17 @@ impl Doc {
         self.umpires.get(&umpire).and_then(|u| u.viewing)
     }
 
-    /// Drop everything the document keeps for one umpire: both history stacks and the turn
-    /// they were viewing. Not an edit, and no client's view names an umpire, so this changes
-    /// nothing anyone can see.
+    /// Drop this umpire's history and turn view. Not an edit, and no client can see it.
     ///
-    /// Losing a connection is meant to lose the history with it, so this is how that rule is
-    /// kept rather than a tidy-up: an umpire who reconnects and presents the same id must not
-    /// inherit the stack they left behind. Undo covers what this umpire did while connected,
-    /// which is why it is also absent from a save and cleared by a load. It is not part of
-    /// the game.
+    /// History lasts only as long as the connection (ADR 0018): an umpire who reconnects with
+    /// the same id must not inherit the stack they left behind.
     pub fn forget_umpire(&mut self, umpire: UmpireId) {
         self.umpires.remove(&umpire);
     }
 
-    /// Apply one umpire's change to the live board as a single undo step for that umpire.
-    /// Clears that umpire's redo, not anyone else's. Refused, returning false, while the
-    /// umpire is viewing a recorded turn.
-    pub fn edit(&mut self, umpire: UmpireId, change: impl FnOnce(&mut Board)) -> bool {
+    /// Apply a change to the live board as one undo step for this umpire, clearing only their
+    /// redo. Refused, returning false, while they view a recorded turn.
+    fn edit(&mut self, umpire: UmpireId, change: impl FnOnce(&mut Board)) -> bool {
         if self.viewing(umpire).is_some() {
             return false;
         }
@@ -278,12 +301,12 @@ impl Doc {
     }
 
     /// Undo this umpire's latest edit, leaving other umpires' later changes in place.
-    pub fn undo(&mut self, umpire: UmpireId) -> Step {
+    fn undo(&mut self, umpire: UmpireId) -> Step {
         self.step(umpire, Direction::Undo)
     }
 
     /// Redo this umpire's latest undo.
-    pub fn redo(&mut self, umpire: UmpireId) -> Step {
+    fn redo(&mut self, umpire: UmpireId) -> Step {
         self.step(umpire, Direction::Redo)
     }
 
@@ -322,9 +345,8 @@ impl Doc {
         }
     }
 
-    /// Record the live board as a new turn, stamped with `recorded_at` (milliseconds since
-    /// the Unix epoch). Returns the number of recorded turns.
-    pub fn record_turn(&mut self, recorded_at: u64) -> usize {
+    /// Record the live board as a new turn. Returns the number of recorded turns.
+    fn record_turn(&mut self, recorded_at: u64) -> usize {
         self.turns.push(Turn {
             board: self.board.clone(),
             recorded_at,
@@ -334,7 +356,7 @@ impl Doc {
 
     /// Step this umpire through recorded turns. Stepping back from the live board goes to
     /// the last turn; stepping forward past the last turn returns to the live board.
-    pub fn step_turn(&mut self, umpire: UmpireId, forward: bool) {
+    fn step_turn(&mut self, umpire: UmpireId, forward: bool) {
         let n = self.turns.len();
         let me = self.umpires.entry(umpire).or_default();
         me.viewing = match (me.viewing, forward) {
@@ -346,9 +368,9 @@ impl Doc {
         };
     }
 
-    /// Show this umpire one recorded turn, or the live board with `None`. Refused, returning
-    /// false, for a turn that does not exist; the view is then left as it was.
-    pub fn view_turn(&mut self, umpire: UmpireId, turn: Option<usize>) -> bool {
+    /// Show this umpire a recorded turn, or the live board with `None`. Refused, returning
+    /// false and leaving the view alone, for a turn that does not exist.
+    fn view_turn(&mut self, umpire: UmpireId, turn: Option<usize>) -> bool {
         if turn.is_some_and(|i| i >= self.turns.len()) {
             return false;
         }
@@ -357,7 +379,7 @@ impl Doc {
     }
 
     /// Make the turn this umpire is viewing the live board, as one undoable edit.
-    pub fn restore_viewed_turn(&mut self, umpire: UmpireId) -> bool {
+    fn restore_viewed_turn(&mut self, umpire: UmpireId) -> bool {
         let Some(i) = self.umpires.get_mut(&umpire).and_then(|u| u.viewing.take()) else {
             return false;
         };

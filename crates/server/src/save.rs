@@ -328,9 +328,8 @@ pub fn unpack(bytes: &[u8]) -> Result<(Doc, AssetStore), SaveError> {
 
     // The images are in the store by now, which is what an older format's board is brought
     // up to date from: it is the images themselves that say what shape a map is.
-    let mut doc = Doc::default();
-    doc.board = manifest.board.into_board(&assets)?;
-    doc.turns = manifest
+    let board = manifest.board.into_board(&assets)?;
+    let turns = manifest
         .turns
         .into_iter()
         .map(|turn| {
@@ -341,12 +340,12 @@ pub fn unpack(bytes: &[u8]) -> Result<(Doc, AssetStore), SaveError> {
         })
         .collect::<Result<Vec<_>, SaveError>>()?;
 
-    for id in referenced(&doc.board, &doc.turns) {
+    for id in referenced(&board, &turns) {
         if !assets.contains(&id) {
             return Err(SaveError::MissingAsset { id });
         }
     }
-    Ok((doc, assets))
+    Ok((Doc::new(board, turns), assets))
 }
 
 /// Every image id the document names: the live board's and every recorded turn's. A turn may
@@ -371,7 +370,8 @@ mod tests {
     use super::*;
     use crate::{
         assets::test_png,
-        model::{Side, UnitKind},
+        model::{Outcome, Side, UnitKind},
+        protocol::ClientMessage,
     };
 
     /// A game with two units, a map on the table, and one recorded turn.
@@ -380,26 +380,29 @@ mod tests {
         let map = assets.insert(test_png(4096, 2867)).unwrap();
         let badge = assets.insert(test_png(64, 64)).unwrap();
 
-        let mut doc = Doc::default();
-        doc.board.add_map(map, (4096, 2867));
-        let id = doc.board.spawn(UnitKind::Infantry, Side::Blue, [1.0, 2.0]);
-        doc.board.spawn(UnitKind::Cavalry, Side::Red, [3.0, 4.0]);
-        doc.board.unit_mut(id).unwrap().pawn.image = Some(badge);
-        doc.record_turn(1_700_000_000_000);
-        (doc, assets)
+        let mut board = Board::default();
+        board.add_map(map, (4096, 2867));
+        let id = board.spawn(UnitKind::Infantry, Side::Blue, [1.0, 2.0]);
+        board.spawn(UnitKind::Cavalry, Side::Red, [3.0, 4.0]);
+        board.unit_mut(id).unwrap().pawn.image = Some(badge);
+        let turn = Turn {
+            board: board.clone(),
+            recorded_at: 1_700_000_000_000,
+        };
+        (Doc::new(board, vec![turn]), assets)
     }
 
     #[test]
     fn a_save_round_trips() {
         let (doc, assets) = saved_game();
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let file = pack(doc.board(), doc.turns(), &assets).unwrap();
         let (back, back_assets) = unpack(&file).unwrap();
 
-        assert_eq!(back.board, doc.board);
-        assert_eq!(back.turns, doc.turns);
+        assert_eq!(back.board(), doc.board());
+        assert_eq!(back.turns(), doc.turns());
         assert_eq!(back_assets.len(), assets.len());
         // The images come back byte for byte, under the same ids.
-        for id in referenced(&doc.board, &doc.turns) {
+        for id in referenced(doc.board(), doc.turns()) {
             assert_eq!(
                 back_assets.get(&id).map(|a| &a.bytes),
                 assets.get(&id).map(|a| &a.bytes),
@@ -411,7 +414,7 @@ mod tests {
     #[test]
     fn a_save_is_a_zip_that_names_itself() {
         let (doc, assets) = saved_game();
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let file = pack(doc.board(), doc.turns(), &assets).unwrap();
 
         assert_eq!(&file[..4], b"PK\x03\x04", "a zip, openable by any tool");
         // The media type sits at a fixed offset: the 30-byte local header, then the entry
@@ -423,7 +426,7 @@ mod tests {
     #[test]
     fn the_manifest_is_readable_json() {
         let (doc, assets) = saved_game();
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let file = pack(doc.board(), doc.turns(), &assets).unwrap();
 
         let mut zip = ZipArchive::new(Cursor::new(&file)).unwrap();
         let mut text = String::new();
@@ -436,7 +439,7 @@ mod tests {
         assert_eq!(json["format"], FORMAT);
         assert_eq!(json["board"]["pawns"][0]["kind"], "Infantry");
         assert_eq!(json["turns"][0]["recordedAt"], 1_700_000_000_000u64);
-        let map = &doc.board.maps[0].asset;
+        let map = &doc.board().maps[0].asset;
         assert_eq!(
             json["board"]["maps"][0]["asset"].as_str(),
             Some(map.as_str())
@@ -458,14 +461,14 @@ mod tests {
     fn images_are_stored_uncompressed_and_only_once() {
         let mut assets = AssetStore::default();
         let shared = assets.insert(test_png(64, 64)).unwrap();
-        let mut doc = Doc::default();
+        let mut board = Board::default();
         // Twenty units sharing one image: content addressing means one entry.
         for _ in 0..20 {
-            let id = doc.board.spawn(UnitKind::Infantry, Side::Blue, [0.0, 0.0]);
-            doc.board.unit_mut(id).unwrap().pawn.image = Some(shared.clone());
+            let id = board.spawn(UnitKind::Infantry, Side::Blue, [0.0, 0.0]);
+            board.unit_mut(id).unwrap().pawn.image = Some(shared.clone());
         }
 
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let file = pack(&board, &[], &assets).unwrap();
         let mut zip = ZipArchive::new(Cursor::new(&file)).unwrap();
         let paths = entry_paths(&mut zip);
         assert_eq!(
@@ -479,17 +482,17 @@ mod tests {
 
     #[test]
     fn a_save_leaves_out_images_nothing_uses() {
-        let (mut doc, assets) = saved_game();
-        assert_eq!(doc.board.maps.len(), 1);
-        doc.board.maps.clear();
+        let (doc, assets) = saved_game();
+        let mut board = doc.board().clone();
+        assert_eq!(board.maps.len(), 1);
+        board.maps.clear();
         // The recorded turn still holds the map, so it must still be saved.
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let file = pack(&board, doc.turns(), &assets).unwrap();
         let (_, back) = unpack(&file).unwrap();
         assert_eq!(back.len(), 2);
 
         // With no turn to hold it, the map image goes.
-        doc.turns.clear();
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let file = pack(&board, &[], &assets).unwrap();
         let (_, back) = unpack(&file).unwrap();
         assert_eq!(back.len(), 1, "only the unit's image is still in use");
     }
@@ -497,16 +500,19 @@ mod tests {
     #[test]
     fn loading_a_save_starts_with_no_history() {
         let (mut doc, assets) = saved_game();
-        doc.edit(7, |board| {
-            board.spawn(UnitKind::Artillery, Side::Red, [9.0, 9.0]);
-        });
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let spawn = ClientMessage::Spawn {
+            kind: UnitKind::Artillery,
+            side: Side::Red,
+            pos: [9.0, 9.0],
+        };
+        assert_eq!(doc.apply(7, spawn, &assets, 0), Outcome::Changed);
+        let file = pack(doc.board(), doc.turns(), &assets).unwrap();
 
         let (mut back, _) = unpack(&file).unwrap();
-        assert_eq!(back.board.pawns.len(), 3, "the edit itself is saved");
+        assert_eq!(back.board().pawns.len(), 3, "the edit itself is saved");
         assert_eq!(
-            back.undo(7),
-            crate::model::Step::Empty,
+            back.apply(7, ClientMessage::Undo, &assets, 0),
+            Outcome::Unchanged,
             "but it cannot be taken back in the loaded game"
         );
     }
@@ -530,7 +536,7 @@ mod tests {
     #[test]
     fn a_newer_format_is_refused_rather_than_half_read() {
         let (doc, assets) = saved_game();
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let file = pack(doc.board(), doc.turns(), &assets).unwrap();
         let mut repacked = repack_manifest(&file, |json| {
             json["format"] = serde_json::json!(FORMAT + 1);
         });
@@ -550,8 +556,8 @@ mod tests {
     #[test]
     fn a_manifest_that_does_not_match_its_images_is_refused() {
         let (doc, assets) = saved_game();
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
-        let map = doc.board.maps[0].asset.clone();
+        let file = pack(doc.board(), doc.turns(), &assets).unwrap();
+        let map = doc.board().maps[0].asset.clone();
 
         // An entry filed under an id that is not the hash of its bytes.
         let swapped = repack_manifest(&file, |json| {
@@ -578,8 +584,8 @@ mod tests {
     #[test]
     fn a_format_1_save_loads_with_its_one_map_image_laid_on_the_table() {
         let (doc, assets) = saved_game();
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
-        let map = doc.board.maps[0].asset.clone();
+        let file = pack(doc.board(), doc.turns(), &assets).unwrap();
+        let map = doc.board().maps[0].asset.clone();
 
         // What this build wrote before boards could hold several maps: one `mapImage` per
         // board, with no place or extent of its own.
@@ -598,7 +604,7 @@ mod tests {
         });
 
         let (back, _) = unpack(&old).unwrap();
-        for board in [&back.board, &back.turns[0].board] {
+        for board in [back.board(), &back.turns()[0].board] {
             assert_eq!(board.maps.len(), 1);
             assert_eq!(board.maps[0].asset, map);
             // 4096 x 2867 pixels, read from the image in the file rather than the manifest.
@@ -620,7 +626,7 @@ mod tests {
     #[test]
     fn a_manifest_over_the_limit_is_refused_before_it_is_parsed() {
         let (doc, assets) = saved_game();
-        let file = pack(&doc.board, &doc.turns, &assets).unwrap();
+        let file = pack(doc.board(), doc.turns(), &assets).unwrap();
         // Still valid JSON, and an unknown field would otherwise be ignored: only the size
         // can be what refuses it.
         let bloated = repack_manifest(&file, |json| {

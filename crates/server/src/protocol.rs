@@ -70,8 +70,7 @@ pub struct Placement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rot: Option<f32>,
-    /// Footprint multiplier, from [`MIN_SCALE`](crate::model::MIN_SCALE) to
-    /// [`MAX_SCALE`](crate::model::MAX_SCALE).
+    /// Footprint multiplier, from `MIN_SCALE` to `MAX_SCALE` in `model/commands.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scale: Option<f32>,
@@ -165,4 +164,98 @@ pub enum ClientMessage {
         units: Vec<u64>,
         asset: Option<AssetId>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json: &str) -> ClientMessage {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn spawn_parses_from_client_json() {
+        assert_eq!(
+            parse(r#"{"type":"spawn","kind":"Infantry","side":"Blue","pos":[1.5,2]}"#),
+            ClientMessage::Spawn {
+                kind: UnitKind::Infantry,
+                side: Side::Blue,
+                pos: [1.5, 2.0],
+            }
+        );
+    }
+
+    #[test]
+    fn place_parses_from_client_json() {
+        assert_eq!(
+            parse(r#"{"type":"place","units":[{"id":3,"pos":[1.5,-2]}]}"#),
+            ClientMessage::Place {
+                units: vec![Placement {
+                    id: 3,
+                    pos: Some([1.5, -2.0]),
+                    ..Placement::default()
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn placement_json_leaves_out_unset_fields() {
+        let p = Placement {
+            id: 3,
+            rot: Some(1.0),
+            ..Placement::default()
+        };
+        assert_eq!(serde_json::to_string(&p).unwrap(), r#"{"id":3,"rot":1.0}"#);
+    }
+
+    #[test]
+    fn history_commands_parse_from_client_json() {
+        assert_eq!(parse(r#"{"type":"undo"}"#), ClientMessage::Undo);
+        assert_eq!(parse(r#"{"type":"redo"}"#), ClientMessage::Redo);
+    }
+
+    #[test]
+    fn turn_commands_parse_from_client_json() {
+        assert_eq!(parse(r#"{"type":"recordTurn"}"#), ClientMessage::RecordTurn);
+        assert_eq!(
+            parse(r#"{"type":"stepTurn","forward":true}"#),
+            ClientMessage::StepTurn { forward: true }
+        );
+        assert_eq!(
+            parse(r#"{"type":"viewTurn","turn":2}"#),
+            ClientMessage::ViewTurn { turn: Some(2) }
+        );
+        assert_eq!(
+            parse(r#"{"type":"viewTurn","turn":null}"#),
+            ClientMessage::ViewTurn { turn: None }
+        );
+        assert_eq!(
+            parse(r#"{"type":"restoreTurn"}"#),
+            ClientMessage::RestoreTurn
+        );
+    }
+
+    #[test]
+    fn image_commands_parse_from_client_json() {
+        let id = AssetId::parse(&"a".repeat(64)).unwrap();
+        assert_eq!(
+            parse(&format!(r#"{{"type":"addMap","asset":"{id}"}}"#)),
+            ClientMessage::AddMap { asset: id.clone() }
+        );
+        assert_eq!(
+            parse(r#"{"type":"removeMaps","maps":[3,4]}"#),
+            ClientMessage::RemoveMaps { maps: vec![3, 4] }
+        );
+        assert_eq!(
+            parse(&format!(
+                r#"{{"type":"setUnitImage","units":[1,2],"asset":"{id}"}}"#
+            )),
+            ClientMessage::SetUnitImage {
+                units: vec![1, 2],
+                asset: Some(id)
+            }
+        );
+    }
 }

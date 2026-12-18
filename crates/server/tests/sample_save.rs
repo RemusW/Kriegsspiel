@@ -21,10 +21,14 @@ fn the_sample_save_loads() {
     };
 
     let (doc, assets) = save::unpack(&bytes).expect("the sample save loads");
-    assert_eq!(doc.board.pawns.len(), 4, "the demo board");
-    assert_eq!(doc.turns.len(), 1, "and one recorded turn to step back to");
+    assert_eq!(doc.board().pawns.len(), 4, "the demo board");
+    assert_eq!(
+        doc.turns().len(),
+        1,
+        "and one recorded turn to step back to"
+    );
 
-    let [map] = &doc.board.maps[..] else {
+    let [map] = &doc.board().maps[..] else {
         panic!("it lays one map down");
     };
     let asset = assets
@@ -40,6 +44,6 @@ fn the_sample_save_loads() {
     assert!(bytes.len() < 64 * 1024, "{} bytes", bytes.len());
 
     // The recorded turn keeps the same map, which is why one copy of it is enough.
-    assert_eq!(doc.turns[0].board.maps, doc.board.maps);
+    assert_eq!(doc.turns()[0].board.maps, doc.board().maps);
     assert_eq!(assets.len(), 1);
 }
