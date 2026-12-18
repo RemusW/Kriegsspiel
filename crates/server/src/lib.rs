@@ -154,8 +154,8 @@ impl Game {
         };
         *processed = seq;
         if let Outcome::Refused(reason) = outcome {
-            // A snapshot cannot carry a reason: until commands have replies of their own,
-            // the server's output is the only place a refusal is visible.
+            // A snapshot cannot carry a reason, so the server's output is the only place a
+            // refusal is visible.
             eprintln!("refused command {seq} from umpire {umpire}: {reason}");
         }
         let effect = Effect::from(outcome);

@@ -2,8 +2,8 @@
 //! applied or refused, and what it changes.
 //!
 //! This is an `impl Doc` block of its own. Being a child of `model`, it can use `Doc`'s
-//! private edit, undo and turn methods, which nothing outside `model` can: every change to
-//! the document goes through [`Doc::apply`].
+//! private edit, undo and turn methods, which nothing outside `model` can: from outside,
+//! the board, the turns and each umpire's view change only through [`Doc::apply`].
 
 use std::fmt;
 
@@ -134,7 +134,7 @@ impl Doc {
                 }
             }
             ClientMessage::AddMap { asset } => {
-                // The image's own size decides the sheet's shape.
+                // The image's own size decides the map's shape.
                 let Some(image) = assets.get(&asset) else {
                     return Outcome::Refused(Refusal::UnknownImage);
                 };
@@ -434,6 +434,30 @@ mod tests {
         assert_eq!(apply(&mut doc, 1, ClientMessage::Undo), Outcome::Changed);
         assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 6.0]);
         assert_eq!(doc.board().pawns[1].pawn.pos, [1.0, 1.0]);
+    }
+
+    #[test]
+    fn an_undo_another_umpire_overtook_still_counts_as_a_change() {
+        let mut doc = two_units();
+        let _ = apply(&mut doc, 0, move_to(&[(0, [5.0, 6.0])]));
+        let _ = apply(&mut doc, 1, move_to(&[(0, [7.0, 8.0])]));
+
+        // Umpire 1 has moved the unit since, so umpire 0's undo skips it. It is still a
+        // change, not a refusal: an undo that is partly skipped can still change the board.
+        assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Outcome::Changed);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [7.0, 8.0]);
+    }
+
+    #[test]
+    fn an_edit_that_changes_nothing_is_still_a_change() {
+        let mut doc = two_units();
+        // Telling it apart would mean comparing boards; answering everyone costs a snapshot.
+        assert_eq!(
+            apply(&mut doc, 0, move_to(&[(0, [0.0, 0.0])])),
+            Outcome::Changed
+        );
+        // But it leaves nothing to undo.
+        assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Outcome::Unchanged);
     }
 
     #[test]

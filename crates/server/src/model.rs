@@ -8,8 +8,8 @@
 //! old values back only where the board still holds the values that step left, so later
 //! changes by other umpires are kept.
 //!
-//! The only way to change a document from outside this module is [`Doc::apply`], in
-//! `commands`.
+//! From outside this module, the board, the turns and each umpire's view change only through
+//! [`Doc::apply`], in `commands`.
 
 mod commands;
 
@@ -216,7 +216,7 @@ enum Step {
 /// The live board, the recorded turns, and each umpire's history and view.
 #[derive(Debug, Default)]
 pub struct Doc {
-    /// The live board. Change it through [`Doc::edit`] so the change can be undone.
+    /// The live board. Change it through `edit` so the change can be undone.
     board: Board,
     turns: Vec<Turn>,
     umpires: HashMap<UmpireId, Umpire>,
