@@ -73,55 +73,59 @@ export interface ClientState {
   setBindings: (bindings: Bindings) => void;
 }
 
-export const clientStore = createStore<ClientState>()((set) => ({
-  tool: "select",
-  marqueeShape: "box",
-  cameraMode: "fly",
-  selection: [],
-  board: EMPTY_BOARD,
-  turns: [],
-  viewing: null,
-  connection: "connecting",
-  notice: null,
-  bindings: DEFAULT_BINDINGS,
+/** A store in its starting state. The app uses one, `clientStore`; tests make their own. */
+export const createClientStore = () =>
+  createStore<ClientState>()((set) => ({
+    tool: "select",
+    marqueeShape: "box",
+    cameraMode: "fly",
+    selection: [],
+    board: EMPTY_BOARD,
+    turns: [],
+    viewing: null,
+    connection: "connecting",
+    notice: null,
+    bindings: DEFAULT_BINDINGS,
 
-  setTool: (tool) => set({ tool }),
-  setMarqueeShape: (marqueeShape) => set({ marqueeShape }),
-  setCameraMode: (cameraMode) => set({ cameraMode }),
-  select: (ids, mode) =>
-    set((state) => {
-      const onBoard = new Set(state.board.pawns.map((unit) => unit.id));
-      const selected = new Set(mode === "replace" ? [] : state.selection);
-      for (const id of ids) {
-        if (!onBoard.has(id)) continue;
-        if (mode === "toggle" && selected.has(id)) {
-          selected.delete(id);
-        } else {
-          selected.add(id);
+    setTool: (tool) => set({ tool }),
+    setMarqueeShape: (marqueeShape) => set({ marqueeShape }),
+    setCameraMode: (cameraMode) => set({ cameraMode }),
+    select: (ids, mode) =>
+      set((state) => {
+        const onBoard = new Set(state.board.pawns.map((unit) => unit.id));
+        const selected = new Set(mode === "replace" ? [] : state.selection);
+        for (const id of ids) {
+          if (!onBoard.has(id)) continue;
+          if (mode === "toggle" && selected.has(id)) {
+            selected.delete(id);
+          } else {
+            selected.add(id);
+          }
         }
-      }
-      return { selection: [...selected] };
-    }),
-  showView: ({ board, turns, viewing }) =>
-    set((state) => {
-      const ids = new Set(board.pawns.map((unit) => unit.id));
-      const kept = state.selection.filter((id) => ids.has(id));
-      // Keep the old array when nothing was dropped, so subscribers see no selection change.
-      const selection =
-        kept.length === state.selection.length ? state.selection : kept;
-      // The same for the turn list, which comes with every board but rarely changes: the
-      // timeline then re-renders when the history does, not on every edit anyone makes.
-      return {
-        board,
-        viewing,
-        selection,
-        turns: sameTurns(state.turns, turns),
-      };
-    }),
-  setConnection: (connection) => set({ connection }),
-  setNotice: (notice) => set({ notice }),
-  setBindings: (bindings) => set({ bindings }),
-}));
+        return { selection: [...selected] };
+      }),
+    showView: ({ board, turns, viewing }) =>
+      set((state) => {
+        const ids = new Set(board.pawns.map((unit) => unit.id));
+        const kept = state.selection.filter((id) => ids.has(id));
+        // Keep the old array when nothing was dropped, so subscribers see no selection change.
+        const selection =
+          kept.length === state.selection.length ? state.selection : kept;
+        // The same for the turn list, which comes with every board but rarely changes: the
+        // timeline then re-renders when the history does, not on every edit anyone makes.
+        return {
+          board,
+          viewing,
+          selection,
+          turns: sameTurns(state.turns, turns),
+        };
+      }),
+    setConnection: (connection) => set({ connection }),
+    setNotice: (notice) => set({ notice }),
+    setBindings: (bindings) => set({ bindings }),
+  }));
+
+export const clientStore = createClientStore();
 
 export type ClientStore = typeof clientStore;
 
