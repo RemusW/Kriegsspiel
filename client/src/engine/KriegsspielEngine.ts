@@ -1,6 +1,6 @@
 import { DirectionalLight, Scene, WebGPURenderer } from "three/webgpu";
 import type { Unit } from "../model";
-import type { ServerConnection } from "../net/ServerConnection";
+import type { CommandChannel } from "../net/CommandChannel";
 import type { ClientStore } from "../state/store";
 import { CameraRig } from "./camera/CameraRig";
 import type { EditorContext } from "./EditorContext";
@@ -10,7 +10,7 @@ import { Manipulation } from "./Manipulation";
 import { OVERLAY_LAYER } from "./layers";
 import { BLANK_TABLE, MapTable } from "./map/MapTable";
 import { PawnLayer } from "./pawns/PawnLayer";
-import { PendingEdits } from "./PendingEdits";
+import { PendingEdits, previewOf } from "./PendingEdits";
 import { Picker } from "./picking/Picker";
 import { MarqueeBox } from "./tools/MarqueeBox";
 import { ToolInput } from "./tools/ToolInput";
@@ -20,6 +20,7 @@ const MAX_FRAME_SECONDS = 0.1;
 
 export class KSEngine {
   private store: ClientStore;
+  private channel: CommandChannel;
   private renderer: WebGPURenderer;
   private rig: CameraRig;
   private scene: Scene;
@@ -31,9 +32,12 @@ export class KSEngine {
   private keys: KeyInput;
   private marquee: MarqueeBox;
 
-  /** Edits asked of the server and not yet seen in a board. */
+  /** The edits of the gesture still running. Sent edits are the channel's. */
   private pending = new PendingEdits();
-  /** The units as drawn: the board with `pending` applied. Everything picks against these. */
+  /**
+   * The units as drawn: the board, then the channel's sent edits, then `pending`. Everything
+   * picks against these.
+   */
   private shown: readonly Unit[] = [];
   /**
    * The selection being moved, turned or resized, while any drag or held key is still doing
@@ -43,6 +47,7 @@ export class KSEngine {
 
   private resizeObserver: ResizeObserver;
   private unsubscribe: () => void;
+  private unsubscribeSent: () => void;
   private disposed = false;
   /** Whether the camera has been put on the table since the first map arrived. */
   private framedTable = false;
@@ -53,9 +58,10 @@ export class KSEngine {
   constructor(
     canvas: HTMLCanvasElement,
     store: ClientStore,
-    connection: ServerConnection,
+    channel: CommandChannel,
   ) {
     this.store = store;
+    this.channel = channel;
     this.renderer = new WebGPURenderer({
       canvas: canvas,
       antialias: true,
@@ -105,13 +111,12 @@ export class KSEngine {
       readOnly: () => store.getState().viewing !== null,
       select: (ids, mode) => store.getState().select(ids, mode),
       manipulation: () => this.manipulation,
-      manipulate: () =>
-        (this.manipulation ??= this.startManipulation(connection)),
+      manipulate: () => (this.manipulation ??= this.startManipulation()),
       showMarquee: (box) =>
         box
           ? this.marquee.show(box, canvas.getBoundingClientRect())
           : this.marquee.hide(),
-      send: (message) => connection.send(message),
+      send: (message) => channel.send(message),
     };
     this.tools = new ToolInput(canvas, store, this.keymap, context);
     this.keys = new KeyInput(this.keymap, context);
@@ -125,8 +130,6 @@ export class KSEngine {
         this.keymap.bindings = state.bindings;
       }
       if (state.board !== previous.board) {
-        // This board answers every pending edit no gesture is still holding.
-        this.pending.settle();
         this.refresh();
         this.syncMaps();
       }
@@ -137,6 +140,9 @@ export class KSEngine {
         this.pawns.showSelection(state.selection);
       }
     });
+
+    // A lost connection clears the sent edits with no board to redraw from.
+    this.unsubscribeSent = channel.onSentEditsChanged(() => this.refresh());
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -154,6 +160,7 @@ export class KSEngine {
     this.disposed = true;
     this.renderer.setAnimationLoop(null);
     this.unsubscribe();
+    this.unsubscribeSent();
     this.tools.dispose();
     this.keys.dispose();
     this.rig.dispose();
@@ -189,7 +196,7 @@ export class KSEngine {
   }
 
   /** A manipulation of the selected units as drawn, or null when nothing is selected. */
-  private startManipulation(connection: ServerConnection): Manipulation | null {
+  private startManipulation(): Manipulation | null {
     // Nothing is moved, turned or resized while a recorded turn is on screen.
     if (this.store.getState().viewing !== null) return null;
     const selected = new Set(this.store.getState().selection);
@@ -201,12 +208,15 @@ export class KSEngine {
           this.pending.hold(edits);
           this.refresh();
         },
-        releasePreview: () => this.pending.release(),
         discardPreview: () => {
           this.pending.discard();
           this.refresh();
         },
-        send: (units) => connection.send({ type: "place", units }),
+        send: (units) => {
+          this.channel.send({ type: "place", units }, previewOf(units));
+          this.pending.discard();
+          this.refresh();
+        },
         ended: () => {
           this.manipulation = null;
         },
@@ -220,7 +230,8 @@ export class KSEngine {
    * pending edit changes, which during a drag is every move of the pointer.
    */
   private refresh() {
-    this.shown = this.pending.applyTo(this.store.getState().board.pawns);
+    const board = this.store.getState().board.pawns;
+    this.shown = this.pending.applyTo(this.channel.withSentEdits(board));
     this.pawns.sync(this.shown);
   }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { serverConnection } from "../net/ServerConnection";
+import { commandChannel } from "../net/channel";
 import type { ClientMessage, TurnInfo } from "../protocol";
 import { useClientStore } from "../state/store";
 import styles from "./Timeline.module.css";
@@ -31,7 +31,7 @@ export function Timeline() {
   const panel = useRef<HTMLDivElement>(null);
 
   const send = (message: ClientMessage) => {
-    serverConnection.send(message);
+    commandChannel.send(message);
     setOpen(false);
   };
 
