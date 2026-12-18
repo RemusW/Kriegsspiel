@@ -1,13 +1,6 @@
 import type { Unit } from "../model";
+import type { PendingPawn } from "../net/CommandChannel";
 import type { Placement } from "../protocol";
-import type { TablePoint } from "./coords";
-
-/** The fields of one unit this client is showing as already changed. */
-export interface PendingPawn {
-  pos?: TablePoint;
-  rot?: number;
-  scale?: number;
-}
 
 /**
  * The placements a command asks for, as edits to draw until the server answers. Only the
@@ -28,47 +21,28 @@ export function previewOf(
 }
 
 /**
- * The difference between the board the server sent and what is on screen: the edits this
- * client has asked for and not yet seen in a board.
+ * The edits of a gesture still running, which nothing has been sent for yet. Once its command
+ * is sent, the command channel draws its edits until the server has dealt with it.
  */
 export class PendingEdits {
-  private held = new Map<number, PendingPawn>();
-  private sent = new Map<number, PendingPawn>();
+  private held: ReadonlyMap<number, PendingPawn> = new Map();
 
-  /** Show these edits for a gesture that is still running. Each carries only what it changes. */
-  hold(edits: Map<number, PendingPawn>) {
-    this.held = new Map(edits);
+  /** Show these edits for the gesture. Each carries only what it changes. */
+  hold(edits: ReadonlyMap<number, PendingPawn>) {
+    this.held = edits;
   }
 
-  /** The gesture is over and its command was sent: its edits stand until the next board. */
-  release() {
-    for (const [id, edit] of this.held) {
-      this.sent.set(id, { ...this.sent.get(id), ...edit });
-    }
-    this.held.clear();
-  }
-
-  /** Stop showing the gesture's edits now, because no command was sent. */
+  /** Stop showing the gesture's edits: it is over. */
   discard() {
-    this.held.clear();
+    this.held = new Map();
   }
 
-  /**
-   * A board arrived. The socket keeps order, so it answers every command sent before it,
-   * whether that command was applied, refused or clamped.
-   */
-  settle() {
-    this.sent.clear();
-  }
-
-  /** These units as they are drawn. The same array comes back when nothing is pending. */
+  /** These units with the held edits drawn on them. The same array comes back when none are. */
   applyTo(units: readonly Unit[]): readonly Unit[] {
-    if (this.held.size === 0 && this.sent.size === 0) return units;
+    if (this.held.size === 0) return units;
     return units.map((unit) => {
-      const sent = this.sent.get(unit.id);
       const held = this.held.get(unit.id);
-      if (!sent && !held) return unit;
-      return { ...unit, ...sent, ...held };
+      return held ? { ...unit, ...held } : unit;
     });
   }
 }

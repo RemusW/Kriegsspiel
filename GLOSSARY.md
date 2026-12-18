@@ -78,6 +78,23 @@ sides; until that exists, every game has Blue and Red. A unit always has a side;
 marker or line feature may have none.
 _Avoid_: Team, faction, player
 
+### Running a game
+
+**Umpire**:
+A person who runs the game: edits the board and moves pieces for every side. Several umpires
+may run one game together.
+_Avoid_: Admin, host, editor, GM
+
+**Command**:
+An umpire's request to change the board, or to change which turn they are looking at. Each
+command is dealt with on its own: applied, or refused.
+_Avoid_: Action, edit, message, request
+
+**Pending edit**:
+A change an umpire's screen already shows for a command that has not yet been dealt with.
+It is replaced by the board once the command has been, whether it was applied or refused.
+_Avoid_: Preview, optimistic update, prediction
+
 ### Time
 
 **Event**:

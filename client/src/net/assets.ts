@@ -6,7 +6,7 @@
 
 import { SAVE_EXTENSION } from "../protocol";
 import { httpEndpoint } from "./endpoint";
-import { serverConnection } from "./ServerConnection";
+import { commandChannel } from "./channel";
 
 /**
  * Where an image is served from. The id is the hash of the content, so this URL can never
@@ -27,14 +27,14 @@ export async function assetId(bytes: ArrayBuffer): Promise<string> {
 
 /**
  * Upload an image and return its id. The bytes go over the socket as one binary message; a
- * server that will not take them answers with `assetRejected`, which the connection shows as
+ * server that will not take them answers with `assetRejected`, which the command channel shows as
  * a notice. Throws when there is no connection to send them on, rather than returning
  * quietly: a button that does nothing and says nothing is the one failure nobody can debug.
  */
 export async function uploadImage(file: File): Promise<string> {
   const bytes = await file.arrayBuffer();
   const id = await assetId(bytes);
-  if (!serverConnection.sendBytes(bytes)) {
+  if (!commandChannel.sendBytes(bytes)) {
     throw new Error("not connected to the game server");
   }
   return id;
@@ -46,13 +46,13 @@ export async function uploadImage(file: File): Promise<string> {
  */
 export async function addMap(file: File): Promise<void> {
   const asset = await uploadImage(file);
-  serverConnection.send({ type: "addMap", asset });
+  commandChannel.send({ type: "addMap", asset });
 }
 
 /** Take maps off the table. No bytes travel, so this is a plain command. */
 export function removeMaps(maps: readonly number[]): void {
   if (maps.length === 0) return;
-  serverConnection.send({ type: "removeMaps", maps: [...maps] });
+  commandChannel.send({ type: "removeMaps", maps: [...maps] });
 }
 
 /** Put an image on the top face of these units. */
@@ -62,7 +62,7 @@ export async function setUnitImage(
 ): Promise<void> {
   if (units.length === 0) return;
   const asset = await uploadImage(file);
-  serverConnection.send({ type: "setUnitImage", units: [...units], asset });
+  commandChannel.send({ type: "setUnitImage", units: [...units], asset });
 }
 
 /** What a save file is called when it is downloaded. */

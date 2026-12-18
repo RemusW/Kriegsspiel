@@ -3,7 +3,7 @@ import "./App.css";
 import { KSEngine } from "./engine/KriegsspielEngine";
 import { GameScreen } from "./interface/GameScreen";
 import { Menu } from "./interface/Menu";
-import { serverConnection } from "./net/ServerConnection";
+import { commandChannel } from "./net/channel";
 import { clientStore } from "./state/store";
 
 type Screen = "menu" | "game";
@@ -16,7 +16,7 @@ export default function App() {
     const engine = new KSEngine(
       canvasRef.current!,
       clientStore,
-      serverConnection,
+      commandChannel,
     );
     engine.init().catch(console.error);
     return () => {

@@ -1,15 +1,18 @@
 import { MAX_SCALE, MIN_SCALE, type Unit } from "../model";
 import type { Placement } from "../protocol";
 import type { TablePoint } from "./coords";
-import { previewOf, type PendingPawn } from "./PendingEdits";
+import type { PendingPawn } from "../net/CommandChannel";
+import { previewOf } from "./PendingEdits";
 
 /** What a manipulation needs from the engine. */
 export interface ManipulationHost {
   preview(edits: Map<number, PendingPawn>): void;
-  releasePreview(): void;
   discardPreview(): void;
-  /** False when the command was dropped because the connection is down. */
-  send(units: Placement[]): boolean;
+  /**
+   * Send the command and stop showing the preview. Its edits stay drawn until the server has
+   * dealt with it, unless the connection was down and nothing was sent.
+   */
+  send(units: Placement[]): void;
   /** The manipulation is over, so the next input starts a new one. */
   ended(): void;
 }
@@ -135,10 +138,8 @@ export class Manipulation {
     this.finish();
     if (this.isIdentity()) {
       this.host.discardPreview();
-    } else if (this.host.send(this.placements())) {
-      this.host.releasePreview();
     } else {
-      this.host.discardPreview();
+      this.host.send(this.placements());
     }
   }
 

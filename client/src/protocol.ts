@@ -3,6 +3,7 @@
 // `cargo test -p kriegsspiel-server`.
 
 export type {
+  ClientEnvelope,
   ClientMessage,
   Placement,
   ServerMessage,

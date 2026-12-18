@@ -23,6 +23,10 @@ pub enum ServerMessage {
         /// The recorded turn this client is viewing, as an index into `turns`. `None` is the
         /// live board.
         viewing: Option<usize>,
+        /// The number of the last command this connection sent that the server has dealt
+        /// with, applied or refused; 0 before the first. The board already reflects it and
+        /// every command before it.
+        processed: Seq,
     },
     /// An upload the server would not take, with the reason to show the umpire. Nothing was
     /// stored, so the command that was going to use the image will be refused too.
@@ -71,6 +75,44 @@ pub struct Placement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scale: Option<f32>,
+}
+
+/// The number a client gives each command it sends, counting from 1 on every new connection.
+pub type Seq = u32;
+
+/// One command as a client sends it, with its number.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "protocol.ts")]
+pub struct ClientEnvelope {
+    pub seq: Seq,
+    pub command: ClientMessage,
+}
+
+/// A text frame from a client, read in two steps: the number first, then the command. A
+/// command this server cannot read is still answered by its number, which is what settles
+/// the edit the client is showing for it.
+#[derive(Debug)]
+pub struct Received {
+    pub seq: Seq,
+    pub command: Result<ClientMessage, serde_json::Error>,
+}
+
+impl Received {
+    /// Fails only when the frame has no number to answer.
+    pub fn parse(text: &str) -> Result<Self, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct Numbered {
+            seq: Seq,
+            // A missing command reads as null, which then fails as a command, not here.
+            #[serde(default)]
+            command: serde_json::Value,
+        }
+        let Numbered { seq, command } = serde_json::from_str(text)?;
+        Ok(Self {
+            seq,
+            command: serde_json::from_value(command),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
