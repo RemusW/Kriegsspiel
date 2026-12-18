@@ -70,8 +70,7 @@ pub struct Placement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rot: Option<f32>,
-    /// Footprint multiplier, from [`MIN_SCALE`](crate::model::MIN_SCALE) to
-    /// [`MAX_SCALE`](crate::model::MAX_SCALE).
+    /// Footprint multiplier, from `MIN_SCALE` to `MAX_SCALE` in `model/commands.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scale: Option<f32>,

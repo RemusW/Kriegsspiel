@@ -370,7 +370,8 @@ mod tests {
     use super::*;
     use crate::{
         assets::test_png,
-        model::{Side, UnitKind},
+        model::{Outcome, Side, UnitKind},
+        protocol::ClientMessage,
     };
 
     /// A game with two units, a map on the table, and one recorded turn.
@@ -499,16 +500,19 @@ mod tests {
     #[test]
     fn loading_a_save_starts_with_no_history() {
         let (mut doc, assets) = saved_game();
-        doc.edit(7, |board| {
-            board.spawn(UnitKind::Artillery, Side::Red, [9.0, 9.0]);
-        });
+        let spawn = ClientMessage::Spawn {
+            kind: UnitKind::Artillery,
+            side: Side::Red,
+            pos: [9.0, 9.0],
+        };
+        assert_eq!(doc.apply(7, spawn, &assets, 0), Outcome::Changed);
         let file = pack(doc.board(), doc.turns(), &assets).unwrap();
 
         let (mut back, _) = unpack(&file).unwrap();
         assert_eq!(back.board().pawns.len(), 3, "the edit itself is saved");
         assert_eq!(
-            back.undo(7),
-            crate::model::Step::Empty,
+            back.apply(7, ClientMessage::Undo, &assets, 0),
+            Outcome::Unchanged,
             "but it cannot be taken back in the loaded game"
         );
     }

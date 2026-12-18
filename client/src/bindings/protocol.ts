@@ -24,8 +24,7 @@ pos?: [number, number],
  */
 rot?: number, 
 /**
- * Footprint multiplier, from [`MIN_SCALE`](crate::model::MIN_SCALE) to
- * [`MAX_SCALE`](crate::model::MAX_SCALE).
+ * Footprint multiplier, from `MIN_SCALE` to `MAX_SCALE` in `model/commands.rs`.
  */
 scale?: number, };
 

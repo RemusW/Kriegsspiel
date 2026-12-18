@@ -13,7 +13,7 @@ export type {
 } from "./bindings/model";
 export type { AssetId } from "./bindings/assets";
 
-/** Match `MIN_SCALE` and `MAX_SCALE` in `crates/server/src/model.rs`. */
+/** Match `MIN_SCALE` and `MAX_SCALE` in `crates/server/src/model/commands.rs`. */
 export const MIN_SCALE = 0.25;
 export const MAX_SCALE = 4;
 
