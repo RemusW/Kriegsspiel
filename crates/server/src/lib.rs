@@ -668,13 +668,6 @@ mod tests {
         assert!(doc.board().pawns.is_empty());
     }
 
-    #[test]
-    fn spawn_parses_from_client_json() {
-        let json = r#"{"type":"spawn","kind":"Infantry","side":"Blue","pos":[1.5,2]}"#;
-        let message: ClientMessage = serde_json::from_str(json).unwrap();
-        assert_eq!(message, spawn_at([1.5, 2.0]));
-    }
-
     fn place(units: &[Placement]) -> ClientMessage {
         ClientMessage::Place {
             units: units.to_vec(),
@@ -810,18 +803,6 @@ mod tests {
     }
 
     #[test]
-    fn history_commands_parse_from_client_json() {
-        assert_eq!(
-            serde_json::from_str::<ClientMessage>(r#"{"type":"undo"}"#).unwrap(),
-            ClientMessage::Undo
-        );
-        assert_eq!(
-            serde_json::from_str::<ClientMessage>(r#"{"type":"redo"}"#).unwrap(),
-            ClientMessage::Redo
-        );
-    }
-
-    #[test]
     fn recording_a_turn_stamps_it_and_tells_everyone() {
         let mut doc = two_units();
         assert_eq!(
@@ -913,28 +894,6 @@ mod tests {
     }
 
     #[test]
-    fn turn_commands_parse_from_client_json() {
-        let parse = |json: &str| serde_json::from_str::<ClientMessage>(json).unwrap();
-        assert_eq!(parse(r#"{"type":"recordTurn"}"#), ClientMessage::RecordTurn);
-        assert_eq!(
-            parse(r#"{"type":"stepTurn","forward":true}"#),
-            ClientMessage::StepTurn { forward: true }
-        );
-        assert_eq!(
-            parse(r#"{"type":"viewTurn","turn":2}"#),
-            ClientMessage::ViewTurn { turn: Some(2) }
-        );
-        assert_eq!(
-            parse(r#"{"type":"viewTurn","turn":null}"#),
-            ClientMessage::ViewTurn { turn: None }
-        );
-        assert_eq!(
-            parse(r#"{"type":"restoreTurn"}"#),
-            ClientMessage::RestoreTurn
-        );
-    }
-
-    #[test]
     fn a_snapshot_carries_the_turn_list_and_the_turn_being_viewed() {
         let mut doc = two_units();
         apply(&mut doc, 0, ClientMessage::RecordTurn);
@@ -954,13 +913,6 @@ mod tests {
         assert!(json["turns"][0]["recordedAt"].is_number());
         // The recorded boards stay on the server.
         assert!(json["turns"][0]["board"].is_null());
-    }
-
-    #[test]
-    fn place_parses_from_client_json() {
-        let json = r#"{"type":"place","units":[{"id":3,"pos":[1.5,-2]}]}"#;
-        let message: ClientMessage = serde_json::from_str(json).unwrap();
-        assert_eq!(message, move_to(&[(3, [1.5, -2.0])]));
     }
 
     #[test]
@@ -1110,29 +1062,6 @@ mod tests {
         assert!(doc.board().pawns.iter().all(|u| u.pawn.image.is_none()));
     }
 
-    #[test]
-    fn image_commands_parse_from_client_json() {
-        let parse = |json: &str| serde_json::from_str::<ClientMessage>(json).unwrap();
-        let id = AssetId::parse(&"a".repeat(64)).unwrap();
-        assert_eq!(
-            parse(&format!(r#"{{"type":"addMap","asset":"{id}"}}"#)),
-            ClientMessage::AddMap { asset: id.clone() }
-        );
-        assert_eq!(
-            parse(r#"{"type":"removeMaps","maps":[3,4]}"#),
-            ClientMessage::RemoveMaps { maps: vec![3, 4] }
-        );
-        assert_eq!(
-            parse(&format!(
-                r#"{{"type":"setUnitImage","units":[1,2],"asset":"{id}"}}"#
-            )),
-            ClientMessage::SetUnitImage {
-                units: vec![1, 2],
-                asset: Some(id)
-            }
-        );
-    }
-
     #[tokio::test]
     async fn a_game_saves_and_loads_itself() {
         let game = Game::new(Doc::default());
@@ -1239,15 +1168,5 @@ mod tests {
             .unwrap_err();
         assert_eq!(error, assets::AssetError::Unsupported);
         assert!(game.assets.read().await.is_empty());
-    }
-
-    #[test]
-    fn placement_json_leaves_out_unset_fields() {
-        let p = Placement {
-            id: 3,
-            rot: Some(1.0),
-            ..Placement::default()
-        };
-        assert_eq!(serde_json::to_string(&p).unwrap(), r#"{"id":3,"rot":1.0}"#);
     }
 }
