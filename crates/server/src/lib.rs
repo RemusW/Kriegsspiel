@@ -167,26 +167,30 @@ impl Game {
         effect
     }
 
-    /// Send this umpire's view of the document, saying which of their commands it reflects.
-    /// Fails once the connection has closed.
+    /// This umpire's view of the document, saying which of their commands it reflects.
+    ///
+    /// Everything in it is taken under one read, so the board and the turn it came from
+    /// cannot disagree, and the lock is released before anything is sent: a slow client must
+    /// never hold it.
+    async fn snapshot(&self, umpire: UmpireId, processed: Seq) -> ServerMessage {
+        let doc = self.doc.read().await;
+        ServerMessage::Snapshot {
+            board: doc.shown(umpire).clone(),
+            turns: doc.turns().iter().map(TurnInfo::from).collect(),
+            viewing: doc.viewing(umpire),
+            processed,
+        }
+    }
+
+    /// Send this umpire their [`snapshot`](Self::snapshot). Fails once the connection has
+    /// closed.
     async fn send_view(
         &self,
         socket: &mut WebSocket,
         umpire: UmpireId,
         processed: Seq,
     ) -> Result<(), axum::Error> {
-        // Take everything the snapshot needs under one read, so the board and the turn it
-        // came from cannot disagree, and release the lock before sending: a slow client must
-        // never hold it.
-        let snapshot = {
-            let doc = self.doc.read().await;
-            ServerMessage::Snapshot {
-                board: doc.shown(umpire).clone(),
-                turns: doc.turns().iter().map(TurnInfo::from).collect(),
-                viewing: doc.viewing(umpire),
-                processed,
-            }
-        };
+        let snapshot = self.snapshot(umpire, processed).await;
         send(socket, &snapshot).await
     }
 }
@@ -489,30 +493,43 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_snapshot_carries_the_turn_list_and_the_turn_being_viewed() {
-        let mut doc = Doc::demo();
-        for message in [
-            ClientMessage::RecordTurn,
-            ClientMessage::ViewTurn { turn: Some(0) },
+    #[tokio::test]
+    async fn a_snapshot_carries_the_turn_list_and_the_turn_being_viewed() {
+        let game = Game::new(Doc::demo());
+        let mut processed = 0;
+        for (seq, command) in [
+            (1, r#"{"type":"recordTurn"}"#),
+            (2, r#"{"type":"stepTurn","forward":false}"#),
         ] {
-            let _ = doc.apply(0, message, &AssetStore::default(), 1);
+            game.receive(0, &mut processed, &numbered(seq, command))
+                .await;
         }
 
-        let snapshot = ServerMessage::Snapshot {
-            board: doc.shown(0).clone(),
-            turns: doc.turns().iter().map(TurnInfo::from).collect(),
-            viewing: doc.viewing(0),
-            processed: 2,
-        };
-        let json = serde_json::to_value(&snapshot).unwrap();
-        assert_eq!(json["processed"], 2);
+        let json = serde_json::to_value(game.snapshot(0, processed).await).unwrap();
         assert_eq!(json["type"], "snapshot");
+        assert_eq!(json["processed"], 2);
         assert_eq!(json["viewing"], 0);
         assert_eq!(json["turns"][0]["pawns"], 4);
         assert!(json["turns"][0]["recordedAt"].is_number());
         // The recorded boards stay on the server.
         assert!(json["turns"][0]["board"].is_null());
+
+        // Another umpire sees the same turn list from the live board.
+        let other = serde_json::to_value(game.snapshot(1, 0).await).unwrap();
+        assert!(other["viewing"].is_null());
+        assert_eq!(other["turns"], json["turns"]);
+    }
+
+    #[test]
+    fn a_refusal_answers_its_sender_and_an_empty_undo_answers_nobody() {
+        use model::Refusal;
+        assert_eq!(Effect::from(Outcome::Changed), Effect::Everyone);
+        assert_eq!(Effect::from(Outcome::ViewChanged), Effect::Me);
+        assert_eq!(
+            Effect::from(Outcome::Refused(Refusal::NotOnBoard)),
+            Effect::Me
+        );
+        assert_eq!(Effect::from(Outcome::Unchanged), Effect::None);
     }
 
     #[tokio::test]
