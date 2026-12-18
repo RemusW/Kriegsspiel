@@ -30,7 +30,7 @@ use tokio::sync::{RwLock, watch};
 use tower_http::cors::{Any, CorsLayer};
 
 use assets::{Asset, AssetId, AssetStore};
-use model::{Doc, MAX_SCALE, MIN_SCALE, Side, Step, UmpireId, UnitKind};
+use model::{Doc, MAX_SCALE, MIN_SCALE, Step, UmpireId};
 use protocol::{ClientMessage, Placement, Received, Seq, ServerMessage, TurnInfo};
 use save::{MAX_SAVE_BYTES, SAVE_MIME, SaveError};
 
@@ -82,7 +82,7 @@ impl Game {
         let (board, turns, assets) = {
             let doc = self.doc.read().await;
             let assets = self.assets.read().await;
-            (doc.board.clone(), doc.turns.clone(), assets.clone())
+            (doc.board().clone(), doc.turns().to_vec(), assets.clone())
         };
         blocking(move || save::pack(&board, &turns, &assets)).await
     }
@@ -103,17 +103,6 @@ impl Game {
         // through belong to the game that was just replaced.
         self.changed.send_replace(());
         Ok(())
-    }
-
-    /// A game with four fixed units on the live board.
-    pub fn demo() -> Self {
-        let mut doc = Doc::default();
-        doc.board
-            .spawn(UnitKind::Infantry, Side::Blue, [-15.0, -5.0]);
-        doc.board.spawn(UnitKind::Cavalry, Side::Blue, [-5.0, 5.0]);
-        doc.board.spawn(UnitKind::Artillery, Side::Red, [10.0, 0.0]);
-        doc.board.spawn(UnitKind::Infantry, Side::Red, [20.0, 10.0]);
-        Self::new(doc)
     }
 
     /// Forget the umpire a finished connection was: see [`Doc::forget_umpire`]. Nothing a
@@ -187,7 +176,7 @@ impl Game {
             let doc = self.doc.read().await;
             ServerMessage::Snapshot {
                 board: doc.shown(umpire).clone(),
-                turns: doc.turns.iter().map(TurnInfo::from).collect(),
+                turns: doc.turns().iter().map(TurnInfo::from).collect(),
                 viewing: doc.viewing(umpire),
                 processed,
             }
@@ -319,13 +308,13 @@ fn apply(doc: &mut Doc, assets: &AssetStore, umpire: UmpireId, message: ClientMe
 /// to wake every connection, and the sender is still answered.
 fn any_on_board(doc: &Doc, ids: impl IntoIterator<Item = u64>) -> bool {
     ids.into_iter()
-        .any(|id| doc.board.pawns.iter().any(|unit| unit.id == id))
+        .any(|id| doc.board().pawns.iter().any(|unit| unit.id == id))
 }
 
 /// Whether any of these maps is still on the live board. As with units, another umpire may
 /// have taken them off already, and then there is nothing to wake every connection for.
 fn any_map_on_board(doc: &Doc, ids: &[u64]) -> bool {
-    doc.board.maps.iter().any(|map| ids.contains(&map.id))
+    doc.board().maps.iter().any(|map| ids.contains(&map.id))
 }
 
 /// The pixel size of a stored image, which is what a new map's extent is worked out from.
@@ -555,6 +544,7 @@ async fn serve_client(socket: &mut WebSocket, game: &Game, umpire: UmpireId) {
 mod tests {
     use super::*;
     use assets::test_png;
+    use model::{Board, Side, UnitKind};
 
     /// Apply a command to a game with no images in it. Commands that name an image call
     /// `super::apply` with a store of their own.
@@ -630,11 +620,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_numbered_out_of_order_is_ignored() {
-        let game = Game::demo();
+        let game = Game::new(Doc::demo());
         let mut processed = 0;
         let spawn = r#"{"type":"spawn","kind":"Infantry","side":"Blue","pos":[0,0]}"#;
         game.receive(0, &mut processed, &numbered(2, spawn)).await;
-        let pawns = game.doc.read().await.board.pawns.len();
+        let pawns = game.doc.read().await.board().pawns.len();
 
         for stale in [2, 1] {
             let effect = game
@@ -643,7 +633,7 @@ mod tests {
             assert_eq!((effect, processed), (Effect::None, 2), "seq {stale}");
         }
         assert_eq!(
-            game.doc.read().await.board.pawns.len(),
+            game.doc.read().await.board().pawns.len(),
             pawns,
             "not applied"
         );
@@ -661,10 +651,10 @@ mod tests {
     fn spawn_adds_one_undoable_unit() {
         let mut doc = Doc::default();
         assert_eq!(apply(&mut doc, 0, spawn_at([3.0, -4.0])), Effect::Everyone);
-        assert_eq!(doc.board.pawns.len(), 1);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [3.0, -4.0]);
+        assert_eq!(doc.board().pawns.len(), 1);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [3.0, -4.0]);
         doc.undo(0);
-        assert!(doc.board.pawns.is_empty());
+        assert!(doc.board().pawns.is_empty());
     }
 
     #[test]
@@ -675,7 +665,7 @@ mod tests {
             apply(&mut doc, 0, spawn_at([f32::INFINITY, 0.0])),
             Effect::Me
         );
-        assert!(doc.board.pawns.is_empty());
+        assert!(doc.board().pawns.is_empty());
     }
 
     #[test]
@@ -705,10 +695,10 @@ mod tests {
 
     /// A board with an infantry unit at the origin and a cavalry unit at [1, 1].
     fn two_units() -> Doc {
-        let mut doc = Doc::default();
-        doc.board.spawn(UnitKind::Infantry, Side::Blue, [0.0, 0.0]);
-        doc.board.spawn(UnitKind::Cavalry, Side::Red, [1.0, 1.0]);
-        doc
+        let mut board = Board::default();
+        board.spawn(UnitKind::Infantry, Side::Blue, [0.0, 0.0]);
+        board.spawn(UnitKind::Cavalry, Side::Red, [1.0, 1.0]);
+        Doc::new(board, Vec::new())
     }
 
     #[test]
@@ -716,13 +706,13 @@ mod tests {
         let mut doc = two_units();
         let effect = apply(&mut doc, 0, move_to(&[(0, [5.0, 6.0]), (1, [-2.0, 3.0])]));
         assert_eq!(effect, Effect::Everyone);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [5.0, 6.0]);
-        assert_eq!(doc.board.pawns[1].pawn.pos, [-2.0, 3.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 6.0]);
+        assert_eq!(doc.board().pawns[1].pawn.pos, [-2.0, 3.0]);
 
         // One drag is one undo step, however many units it moved.
         assert_eq!(doc.undo(0), model::Step::Applied);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [0.0, 0.0]);
-        assert_eq!(doc.board.pawns[1].pawn.pos, [1.0, 1.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [0.0, 0.0]);
+        assert_eq!(doc.board().pawns[1].pawn.pos, [1.0, 1.0]);
     }
 
     #[test]
@@ -730,15 +720,15 @@ mod tests {
         let mut doc = two_units();
         let effect = apply(&mut doc, 0, move_to(&[(1, [4.0, 4.0]), (99, [7.0, 7.0])]));
         assert_eq!(effect, Effect::Everyone);
-        assert_eq!(doc.board.pawns.len(), 2);
-        assert_eq!(doc.board.pawns[1].pawn.pos, [4.0, 4.0]);
+        assert_eq!(doc.board().pawns.len(), 2);
+        assert_eq!(doc.board().pawns[1].pawn.pos, [4.0, 4.0]);
     }
 
     #[test]
     fn move_of_unknown_ids_only_changes_nothing() {
         let mut doc = two_units();
         assert_eq!(apply(&mut doc, 0, move_to(&[(99, [7.0, 7.0])])), Effect::Me);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [0.0, 0.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [0.0, 0.0]);
     }
 
     #[test]
@@ -751,7 +741,7 @@ mod tests {
         );
         assert_eq!(effect, Effect::Me);
         // The whole command is refused, so the valid part is not applied either.
-        assert_eq!(doc.board.pawns[0].pawn.pos, [0.0, 0.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [0.0, 0.0]);
     }
 
     #[test]
@@ -762,7 +752,7 @@ mod tests {
         assert!(doc.viewing(0).is_some());
         // Read-only for this umpire, but their client is already showing the drag.
         assert_eq!(apply(&mut doc, 0, move_to(&[(0, [9.0, 9.0])])), Effect::Me);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [0.0, 0.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [0.0, 0.0]);
     }
 
     #[test]
@@ -771,9 +761,9 @@ mod tests {
         apply(&mut doc, 0, move_to(&[(0, [5.0, 6.0])]));
 
         assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Effect::Everyone);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [0.0, 0.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [0.0, 0.0]);
         assert_eq!(apply(&mut doc, 0, ClientMessage::Redo), Effect::Everyone);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [5.0, 6.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 6.0]);
     }
 
     #[test]
@@ -784,8 +774,8 @@ mod tests {
 
         // Umpire 1 undoing leaves umpire 0's move where it is.
         assert_eq!(apply(&mut doc, 1, ClientMessage::Undo), Effect::Everyone);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [5.0, 6.0]);
-        assert_eq!(doc.board.pawns[1].pawn.pos, [1.0, 1.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 6.0]);
+        assert_eq!(doc.board().pawns[1].pawn.pos, [1.0, 1.0]);
     }
 
     #[test]
@@ -804,7 +794,7 @@ mod tests {
         apply(&mut doc, 0, move_to(&[(0, [1.0, 2.0])]));
 
         assert_eq!(apply(&mut doc, 0, ClientMessage::Redo), Effect::None);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [1.0, 2.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [1.0, 2.0]);
     }
 
     #[test]
@@ -816,7 +806,7 @@ mod tests {
         assert!(doc.viewing(0).is_some());
 
         assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Effect::Me);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [5.0, 6.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 6.0]);
     }
 
     #[test]
@@ -838,13 +828,16 @@ mod tests {
             apply(&mut doc, 0, ClientMessage::RecordTurn),
             Effect::Everyone
         );
-        assert_eq!(doc.turns.len(), 1);
-        assert_eq!(doc.turns[0].board.pawns.len(), 2);
-        assert!(doc.turns[0].recorded_at > 0, "stamped from the wall clock");
+        assert_eq!(doc.turns().len(), 1);
+        assert_eq!(doc.turns()[0].board.pawns.len(), 2);
+        assert!(
+            doc.turns()[0].recorded_at > 0,
+            "stamped from the wall clock"
+        );
 
         // The recorded turn is a copy: later edits leave it alone.
         apply(&mut doc, 0, move_to(&[(0, [9.0, 9.0])]));
-        assert_eq!(doc.turns[0].board.pawns[0].pawn.pos, [0.0, 0.0]);
+        assert_eq!(doc.turns()[0].board.pawns[0].pawn.pos, [0.0, 0.0]);
     }
 
     #[test]
@@ -854,7 +847,7 @@ mod tests {
         apply(&mut doc, 0, ClientMessage::StepTurn { forward: false });
 
         assert_eq!(apply(&mut doc, 0, ClientMessage::RecordTurn), Effect::Me);
-        assert_eq!(doc.turns.len(), 1);
+        assert_eq!(doc.turns().len(), 1);
     }
 
     #[test]
@@ -905,18 +898,18 @@ mod tests {
             Effect::Everyone
         );
         assert_eq!(doc.viewing(0), None, "back on the live board");
-        assert_eq!(doc.board.pawns[0].pawn.pos, [0.0, 0.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [0.0, 0.0]);
 
         // One undoable edit, so a restore made by mistake is taken back like any other.
         assert_eq!(apply(&mut doc, 0, ClientMessage::Undo), Effect::Everyone);
-        assert_eq!(doc.board.pawns[0].pawn.pos, [5.0, 5.0]);
+        assert_eq!(doc.board().pawns[0].pawn.pos, [5.0, 5.0]);
     }
 
     #[test]
     fn restoring_without_viewing_a_turn_answers_the_sender() {
         let mut doc = two_units();
         assert_eq!(apply(&mut doc, 0, ClientMessage::RestoreTurn), Effect::Me);
-        assert!(doc.turns.is_empty());
+        assert!(doc.turns().is_empty());
     }
 
     #[test]
@@ -949,7 +942,7 @@ mod tests {
 
         let snapshot = ServerMessage::Snapshot {
             board: doc.shown(0).clone(),
-            turns: doc.turns.iter().map(TurnInfo::from).collect(),
+            turns: doc.turns().iter().map(TurnInfo::from).collect(),
             viewing: doc.viewing(0),
             processed: 2,
         };
@@ -986,13 +979,13 @@ mod tests {
         };
         assert_eq!(apply(&mut doc, 0, place(&[turn, grow])), Effect::Everyone);
 
-        let [a, b] = [&doc.board.pawns[0].pawn, &doc.board.pawns[1].pawn];
+        let [a, b] = [&doc.board().pawns[0].pawn, &doc.board().pawns[1].pawn];
         assert_eq!((a.pos, a.rot, a.scale), ([2.0, 3.0], 0.5, 1.0));
         assert_eq!((b.pos, b.rot, b.scale), ([1.0, 1.0], 0.0, 2.0));
 
         // Rotating a formation moves and turns its units in one undo step.
         assert_eq!(doc.undo(0), model::Step::Applied);
-        let [a, b] = [&doc.board.pawns[0].pawn, &doc.board.pawns[1].pawn];
+        let [a, b] = [&doc.board().pawns[0].pawn, &doc.board().pawns[1].pawn];
         assert_eq!((a.pos, a.rot), ([0.0, 0.0], 0.0));
         assert_eq!(b.scale, 1.0);
     }
@@ -1024,8 +1017,8 @@ mod tests {
         for p in bad {
             let mut doc = two_units();
             assert_eq!(apply(&mut doc, 0, place(&[p])), Effect::Me, "{p:?}");
-            assert_eq!(doc.board.pawns[0].pawn.rot, 0.0);
-            assert_eq!(doc.board.pawns[0].pawn.scale, 1.0);
+            assert_eq!(doc.board().pawns[0].pawn.rot, 0.0);
+            assert_eq!(doc.board().pawns[0].pawn.scale, 1.0);
         }
     }
 
@@ -1040,31 +1033,31 @@ mod tests {
         };
         let effect = super::apply(&mut doc, &store, 0, add(&map));
         assert_eq!(effect, Effect::Everyone);
-        assert_eq!(doc.board.maps[0].asset, map);
+        assert_eq!(doc.board().maps[0].asset, map);
         // Twice as wide as it is tall, as the image is: the client is never asked.
-        assert_eq!(doc.board.maps[0].size, [100.0, 50.0]);
+        assert_eq!(doc.board().maps[0].size, [100.0, 50.0]);
 
         // The same image again is a second map, not a replacement.
         assert_eq!(
             super::apply(&mut doc, &store, 0, add(&map)),
             Effect::Everyone
         );
-        assert_eq!(doc.board.maps.len(), 2);
+        assert_eq!(doc.board().maps.len(), 2);
         assert!(
-            doc.board.maps[1].pos[0] > doc.board.maps[0].pos[0],
+            doc.board().maps[1].pos[0] > doc.board().maps[0].pos[0],
             "and it is laid clear of the first"
         );
 
         // Undo puts the table back as it was, like any other edit.
         assert_eq!(doc.undo(0), model::Step::Applied);
-        assert_eq!(doc.board.maps.len(), 1);
+        assert_eq!(doc.board().maps.len(), 1);
         assert_eq!(doc.redo(0), model::Step::Applied);
 
         // And a map can be taken off again, in one step for the lot.
-        let ids: Vec<u64> = doc.board.maps.iter().map(|m| m.id).collect();
+        let ids: Vec<u64> = doc.board().maps.iter().map(|m| m.id).collect();
         let remove = ClientMessage::RemoveMaps { maps: ids };
         assert_eq!(super::apply(&mut doc, &store, 0, remove), Effect::Everyone);
-        assert!(doc.board.maps.is_empty());
+        assert!(doc.board().maps.is_empty());
     }
 
     #[test]
@@ -1086,7 +1079,7 @@ mod tests {
         };
         assert_eq!(super::apply(&mut doc, &store, 0, map), Effect::Me);
         assert!(
-            doc.board.maps.is_empty(),
+            doc.board().maps.is_empty(),
             "the board names no missing image"
         );
 
@@ -1095,7 +1088,7 @@ mod tests {
             asset: Some(stranger),
         };
         assert_eq!(super::apply(&mut doc, &store, 0, unit), Effect::Me);
-        assert_eq!(doc.board.pawns[0].pawn.image, None);
+        assert_eq!(doc.board().pawns[0].pawn.image, None);
     }
 
     #[test]
@@ -1110,11 +1103,11 @@ mod tests {
             asset: Some(badge.clone()),
         };
         assert_eq!(super::apply(&mut doc, &store, 0, message), Effect::Everyone);
-        assert_eq!(doc.board.pawns[0].pawn.image, Some(badge.clone()));
-        assert_eq!(doc.board.pawns[1].pawn.image, Some(badge));
+        assert_eq!(doc.board().pawns[0].pawn.image, Some(badge.clone()));
+        assert_eq!(doc.board().pawns[1].pawn.image, Some(badge));
 
         assert_eq!(doc.undo(0), model::Step::Applied);
-        assert!(doc.board.pawns.iter().all(|u| u.pawn.image.is_none()));
+        assert!(doc.board().pawns.iter().all(|u| u.pawn.image.is_none()));
     }
 
     #[test]
@@ -1162,25 +1155,25 @@ mod tests {
         let other = Game::new(Doc::default());
         other.load(file.into()).await.unwrap();
         let doc = other.doc.read().await;
-        assert_eq!(doc.board.maps[0].asset, id);
-        assert_eq!(doc.board.maps[0].size, [100.0, 50.0], "1024 x 512 pixels");
-        assert_eq!(doc.board.pawns[0].pawn.pos, [4.0, 5.0]);
-        assert_eq!(doc.turns.len(), 1);
+        assert_eq!(doc.board().maps[0].asset, id);
+        assert_eq!(doc.board().maps[0].size, [100.0, 50.0], "1024 x 512 pixels");
+        assert_eq!(doc.board().pawns[0].pawn.pos, [4.0, 5.0]);
+        assert_eq!(doc.turns().len(), 1);
         // The image came with it, so the new game can serve it to its own clients.
         assert!(other.assets.read().await.contains(&id));
     }
 
     #[tokio::test]
     async fn a_damaged_save_leaves_the_game_alone() {
-        let game = Game::demo();
-        let before = game.doc.read().await.board.pawns.len();
+        let game = Game::new(Doc::demo());
+        let before = game.doc.read().await.board().pawns.len();
 
         let error = game
             .load(Bytes::from_static(b"not a save file"))
             .await
             .unwrap_err();
         assert!(matches!(error, SaveError::Archive(_)), "{error}");
-        assert_eq!(game.doc.read().await.board.pawns.len(), before);
+        assert_eq!(game.doc.read().await.board().pawns.len(), before);
     }
 
     #[tokio::test]

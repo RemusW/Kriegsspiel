@@ -3,7 +3,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 
-use kriegsspiel_server::{DEFAULT_PORT, Game};
+use kriegsspiel_server::{DEFAULT_PORT, Game, model::Doc};
 use tauri::State;
 use tauri::async_runtime::Mutex;
 use tokio::net::TcpListener;
@@ -29,7 +29,7 @@ async fn host_game(hosting: State<'_, Hosting>) -> Result<(), String> {
         .await
         .map_err(|err| format!("Could not host on port {DEFAULT_PORT}: {err}"))?;
     tauri::async_runtime::spawn(async move {
-        if let Err(err) = kriegsspiel_server::serve(listener, Game::demo()).await {
+        if let Err(err) = kriegsspiel_server::serve(listener, Game::new(Doc::demo())).await {
             eprintln!("game server stopped: {err}");
         }
     });

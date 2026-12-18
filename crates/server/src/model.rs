@@ -214,8 +214,8 @@ pub enum Step {
 #[derive(Debug, Default)]
 pub struct Doc {
     /// The live board. Change it through [`Doc::edit`] so the change can be undone.
-    pub board: Board,
-    pub turns: Vec<Turn>,
+    board: Board,
+    turns: Vec<Turn>,
     umpires: HashMap<UmpireId, Umpire>,
 }
 
@@ -229,6 +229,36 @@ struct Umpire {
 }
 
 impl Doc {
+    /// A document holding this board and these turns, with no umpire's history in it: what
+    /// it starts from is not an edit anyone can take back.
+    pub fn new(board: Board, turns: Vec<Turn>) -> Self {
+        Self {
+            board,
+            turns,
+            umpires: HashMap::new(),
+        }
+    }
+
+    /// A document with four fixed units on the live board.
+    pub fn demo() -> Self {
+        let mut board = Board::default();
+        board.spawn(UnitKind::Infantry, Side::Blue, [-15.0, -5.0]);
+        board.spawn(UnitKind::Cavalry, Side::Blue, [-5.0, 5.0]);
+        board.spawn(UnitKind::Artillery, Side::Red, [10.0, 0.0]);
+        board.spawn(UnitKind::Infantry, Side::Red, [20.0, 10.0]);
+        Self::new(board, Vec::new())
+    }
+
+    /// The live board.
+    pub fn board(&self) -> &Board {
+        &self.board
+    }
+
+    /// The recorded turns, oldest first.
+    pub fn turns(&self) -> &[Turn] {
+        &self.turns
+    }
+
     /// What this umpire should see: the recorded turn they are viewing, or the live board.
     pub fn shown(&self, umpire: UmpireId) -> &Board {
         match self.viewing(umpire) {
