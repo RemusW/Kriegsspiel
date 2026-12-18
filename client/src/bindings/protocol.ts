@@ -2,6 +2,11 @@
 import type { AssetId } from "./assets";
 import type { Board, Side, UnitKind } from "./model";
 
+/**
+ * One command as a client sends it, with its number.
+ */
+export type ClientEnvelope = { seq: number, command: ClientMessage, };
+
 export type ClientMessage = { "type": "spawn", kind: UnitKind, side: Side, pos: [number, number], } | { "type": "place", units: Array<Placement>, } | { "type": "undo" } | { "type": "redo" } | { "type": "recordTurn" } | { "type": "stepTurn", forward: boolean, } | { "type": "viewTurn", turn: number | null, } | { "type": "restoreTurn" } | { "type": "addMap", asset: AssetId, } | { "type": "removeMaps", maps: Array<number>, } | { "type": "setUnitImage", units: Array<number>, asset: AssetId | null, };
 
 /**
@@ -34,7 +39,13 @@ turns: Array<TurnInfo>,
  * The recorded turn this client is viewing, as an index into `turns`. `None` is the
  * live board.
  */
-viewing: number | null, } | { "type": "assetRejected", reason: string, };
+viewing: number | null, 
+/**
+ * The number of the last command this connection sent that the server has dealt
+ * with, applied or refused; 0 before the first. The board already reflects it and
+ * every command before it.
+ */
+processed: number, } | { "type": "assetRejected", reason: string, };
 
 /**
  * What a client is told about one recorded turn: enough to list and label it, without the

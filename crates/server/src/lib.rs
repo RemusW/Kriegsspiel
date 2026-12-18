@@ -31,7 +31,7 @@ use tower_http::cors::{Any, CorsLayer};
 
 use assets::{Asset, AssetId, AssetStore};
 use model::{Doc, MAX_SCALE, MIN_SCALE, Side, Step, UmpireId, UnitKind};
-use protocol::{ClientMessage, Placement, ServerMessage, TurnInfo};
+use protocol::{ClientMessage, Placement, Received, Seq, ServerMessage, TurnInfo};
 use save::{MAX_SAVE_BYTES, SAVE_MIME, SaveError};
 
 pub const DEFAULT_PORT: u16 = 7878;
@@ -123,15 +123,37 @@ impl Game {
         self.doc.write().await.forget_umpire(umpire);
     }
 
-    /// Parse and apply one message from a client. Wakes every connection when the live board
-    /// changed; otherwise the caller sends the board this umpire alone needs.
-    async fn receive(&self, umpire: UmpireId, text: &str) -> Effect {
-        let message = match serde_json::from_str(text) {
+    /// Parse and apply one message from a client, and return who must be told. Wakes every
+    /// connection when the live board changed; otherwise the caller sends the board this
+    /// umpire alone needs.
+    ///
+    /// `processed` is the connection's last command number dealt with. It is raised to this
+    /// command's number once the command's change, if any, is in the document.
+    async fn receive(&self, umpire: UmpireId, processed: &mut Seq, text: &str) -> Effect {
+        let Received { seq, command } = match Received::parse(text) {
+            Ok(received) => received,
+            Err(err) => {
+                eprintln!("ignoring a message with no command number from umpire {umpire}: {err}");
+                return Effect::None;
+            }
+        };
+        if seq <= *processed {
+            // A client numbers its commands upwards from 1 on each connection, so this is a
+            // client bug. Answering it would lower the number and unsettle edits already
+            // settled.
+            eprintln!(
+                "ignoring command {seq} from umpire {umpire}: it does not follow {}",
+                *processed
+            );
+            return Effect::None;
+        }
+        let message = match command {
             Ok(message) => message,
             Err(err) => {
-                eprintln!("ignoring malformed message from umpire {umpire}: {err}");
-                // A message that did not parse cannot have changed anything, but the sender
-                // may be showing an edit it thinks is in flight.
+                eprintln!("refusing malformed command {seq} from umpire {umpire}: {err}");
+                // It changed nothing, but the sender is showing an edit for it until a board
+                // carrying its number arrives.
+                *processed = seq;
                 return Effect::Me;
             }
         };
@@ -141,6 +163,7 @@ impl Game {
             let assets = self.assets.read().await;
             apply(&mut doc, &assets, umpire, message)
         };
+        *processed = seq;
         if effect == Effect::Everyone {
             // Unlike `send`, this does not fail when no connection is listening. It wakes this
             // connection too, which is how the sender gets its own board.
@@ -149,8 +172,14 @@ impl Game {
         effect
     }
 
-    /// Send this umpire's view of the document. Fails once the connection has closed.
-    async fn send_view(&self, socket: &mut WebSocket, umpire: UmpireId) -> Result<(), axum::Error> {
+    /// Send this umpire's view of the document, saying which of their commands it reflects.
+    /// Fails once the connection has closed.
+    async fn send_view(
+        &self,
+        socket: &mut WebSocket,
+        umpire: UmpireId,
+        processed: Seq,
+    ) -> Result<(), axum::Error> {
         // Take everything the snapshot needs under one read, so the board and the turn it
         // came from cannot disagree, and release the lock before sending: a slow client must
         // never hold it.
@@ -160,6 +189,7 @@ impl Game {
                 board: doc.shown(umpire).clone(),
                 turns: doc.turns.iter().map(TurnInfo::from).collect(),
                 viewing: doc.viewing(umpire),
+                processed,
             }
         };
         send(socket, &snapshot).await
@@ -478,16 +508,18 @@ async fn client(mut socket: WebSocket, game: Game) {
 async fn serve_client(socket: &mut WebSocket, game: &Game, umpire: UmpireId) {
     // Subscribe before the first send, so a change made in between still wakes this loop.
     let mut changed = game.changed.subscribe();
-    if game.send_view(socket, umpire).await.is_err() {
+    let mut processed: Seq = 0;
+    if game.send_view(socket, umpire, processed).await.is_err() {
         return;
     }
     loop {
         tokio::select! {
             message = socket.recv() => match message {
                 Some(Ok(Message::Text(text))) => {
+                    let effect = game.receive(umpire, &mut processed, &text).await;
                     // `Everyone` arrives through the watch channel below, like any other change.
-                    if game.receive(umpire, &text).await == Effect::Me
-                        && game.send_view(socket, umpire).await.is_err()
+                    if effect == Effect::Me
+                        && game.send_view(socket, umpire, processed).await.is_err()
                     {
                         break;
                     }
@@ -512,7 +544,7 @@ async fn serve_client(socket: &mut WebSocket, game: &Game, umpire: UmpireId) {
                 Some(Ok(_)) => {}
             },
             Ok(()) = changed.changed() => {
-                if game.send_view(socket, umpire).await.is_err() {
+                if game.send_view(socket, umpire, processed).await.is_err() {
                     break;
                 }
             }
@@ -528,6 +560,93 @@ mod tests {
     /// `super::apply` with a store of their own.
     fn apply(doc: &mut Doc, umpire: UmpireId, message: ClientMessage) -> Effect {
         super::apply(doc, &AssetStore::default(), umpire, message)
+    }
+
+    /// A command's JSON as a client sends it, wrapped with its number.
+    fn numbered(seq: Seq, command: &str) -> String {
+        format!(r#"{{"seq":{seq},"command":{command}}}"#)
+    }
+
+    #[test]
+    fn an_envelope_parses_its_number_then_its_command() {
+        let received = Received::parse(&numbered(7, r#"{"type":"undo"}"#)).unwrap();
+        assert_eq!(received.seq, 7);
+        assert_eq!(received.command.unwrap(), ClientMessage::Undo);
+    }
+
+    #[test]
+    fn an_envelope_round_trips_through_its_wire_type() {
+        let envelope = protocol::ClientEnvelope {
+            seq: 3,
+            command: ClientMessage::Redo,
+        };
+        let received = Received::parse(&serde_json::to_string(&envelope).unwrap()).unwrap();
+        assert_eq!(received.seq, 3);
+        assert_eq!(received.command.unwrap(), ClientMessage::Redo);
+    }
+
+    #[test]
+    fn a_command_that_does_not_parse_keeps_its_number() {
+        let unknown = Received::parse(&numbered(4, r#"{"type":"teleport"}"#)).unwrap();
+        assert_eq!(unknown.seq, 4);
+        assert!(unknown.command.is_err());
+
+        let missing = Received::parse(r#"{"seq":5}"#).unwrap();
+        assert_eq!(missing.seq, 5);
+        assert!(missing.command.is_err());
+    }
+
+    #[test]
+    fn a_frame_without_a_number_is_not_a_command() {
+        assert!(Received::parse(r#"{"type":"undo"}"#).is_err());
+        assert!(Received::parse(r#"{"seq":-1,"command":{"type":"undo"}}"#).is_err());
+        assert!(Received::parse("not json").is_err());
+    }
+
+    #[tokio::test]
+    async fn receiving_raises_the_number_dealt_with() {
+        let game = Game::new(Doc::default());
+        let mut processed = 0;
+        let spawn = r#"{"type":"spawn","kind":"Infantry","side":"Blue","pos":[0,0]}"#;
+        let effect = game.receive(0, &mut processed, &numbered(1, spawn)).await;
+        assert_eq!((effect, processed), (Effect::Everyone, 1));
+
+        // Refused, and still answered, so the sender's edit for it goes.
+        let effect = game
+            .receive(0, &mut processed, &numbered(2, r#"{"type":"teleport"}"#))
+            .await;
+        assert_eq!((effect, processed), (Effect::Me, 2));
+
+        // Nothing to undo tells nobody; the next board's number covers it anyway. Numbers may
+        // skip: only their order matters.
+        let undo = r#"{"type":"undo"}"#;
+        game.receive(0, &mut processed, &numbered(3, undo)).await;
+        let effect = game.receive(0, &mut processed, &numbered(5, undo)).await;
+        assert_eq!((effect, processed), (Effect::None, 5));
+
+        let effect = game.receive(0, &mut processed, undo).await;
+        assert_eq!((effect, processed), (Effect::None, 5), "no number");
+    }
+
+    #[tokio::test]
+    async fn a_command_numbered_out_of_order_is_ignored() {
+        let game = Game::demo();
+        let mut processed = 0;
+        let spawn = r#"{"type":"spawn","kind":"Infantry","side":"Blue","pos":[0,0]}"#;
+        game.receive(0, &mut processed, &numbered(2, spawn)).await;
+        let pawns = game.doc.read().await.board.pawns.len();
+
+        for stale in [2, 1] {
+            let effect = game
+                .receive(0, &mut processed, &numbered(stale, spawn))
+                .await;
+            assert_eq!((effect, processed), (Effect::None, 2), "seq {stale}");
+        }
+        assert_eq!(
+            game.doc.read().await.board.pawns.len(),
+            pawns,
+            "not applied"
+        );
     }
 
     fn spawn_at(pos: [f32; 2]) -> ClientMessage {
@@ -832,8 +951,10 @@ mod tests {
             board: doc.shown(0).clone(),
             turns: doc.turns.iter().map(TurnInfo::from).collect(),
             viewing: doc.viewing(0),
+            processed: 2,
         };
         let json = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(json["processed"], 2);
         assert_eq!(json["type"], "snapshot");
         assert_eq!(json["viewing"], 0);
         assert_eq!(json["turns"][0]["pawns"], 2);
@@ -1023,14 +1144,16 @@ mod tests {
     async fn a_game_saves_and_loads_itself() {
         let game = Game::new(Doc::default());
         let id = game.add_asset(test_png(1024, 512)).await.unwrap();
-        game.receive(
-            0,
-            r#"{"type":"spawn","kind":"Cavalry","side":"Red","pos":[4,5]}"#,
-        )
-        .await;
-        game.receive(0, &format!(r#"{{"type":"addMap","asset":"{id}"}}"#))
-            .await;
-        game.receive(0, r#"{"type":"recordTurn"}"#).await;
+        let commands = [
+            r#"{"type":"spawn","kind":"Cavalry","side":"Red","pos":[4,5]}"#.to_string(),
+            format!(r#"{{"type":"addMap","asset":"{id}"}}"#),
+            r#"{"type":"recordTurn"}"#.to_string(),
+        ];
+        let mut processed = 0;
+        for (seq, command) in (1..).zip(&commands) {
+            game.receive(0, &mut processed, &numbered(seq, command))
+                .await;
+        }
 
         let file = game.save().await.unwrap();
 
@@ -1109,8 +1232,8 @@ mod tests {
         // must not make every player redraw. The command that uses it is what they hear.
         assert!(!changed.has_changed().unwrap());
 
-        game.receive(0, &format!(r#"{{"type":"addMap","asset":"{id}"}}"#))
-            .await;
+        let lay = format!(r#"{{"type":"addMap","asset":"{id}"}}"#);
+        game.receive(0, &mut 0, &numbered(1, &lay)).await;
         assert!(changed.has_changed().unwrap(), "laying it down is an edit");
     }
 
